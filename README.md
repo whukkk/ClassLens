@@ -1,186 +1,252 @@
 <p align="center">
-  <img src="assets/banner.svg" width="100%" alt="ClassLens 班镜 · 教师与班主任工作台">
+  <img src="assets/banner.svg" width="100%" alt="班镜 ClassLens · 中小学教师与班主任全栈智能工作台">
 </p>
 
 <h1 align="center">班镜 ClassLens</h1>
 
-<p align="center"><strong>把分散的教务、成绩、班级事务与学生记录，收进一个工作台。</strong></p>
-
 <p align="center">
-  <img alt="版本 4.9" src="https://img.shields.io/badge/version-4.9.0-3177b9?style=flat-square">
-  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2c9a7d?style=flat-square">
-  <img alt="本地演示" src="https://img.shields.io/badge/status-Prototype-7d90a5?style=flat-square">
+  <strong>把排课考勤、成绩诊断、学生成长档案、家校沟通与多模型 AI 助手，收进一套私有化部署的教师工作台。</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/whukkk/ClassLens/releases/latest">下载 Windows 版</a> · <a href="#快速体验">快速体验</a> · <a href="#它能做什么">功能</a> · <a href="#界面预览">界面</a> · <a href="#模型配置与-ai-助手">模型配置</a> · <a href="#目前的边界">当前边界</a>
+  <img alt="Version 5.0.0" src="https://img.shields.io/badge/version-5.0.0-1e62c8?style=flat-square">
+  <img alt="Node.js 22+" src="https://img.shields.io/badge/Node.js-22.5%2B-2c9a7d?style=flat-square">
+  <img alt="SQLite WAL" src="https://img.shields.io/badge/Database-SQLite%203%20WAL-3672b8?style=flat-square">
+  <img alt="Windows / Linux / Docker" src="https://img.shields.io/badge/Deploy-Windows%20%7C%20Linux%20%7C%20Docker-4b6b88?style=flat-square">
 </p>
 
-![班镜总工作台](assets/dashboard.png)
+<p align="center">
+  <a href="README.md">简体中文</a> ·
+  <a href="README_EN.md">English</a>
+</p>
+
+<p align="center">
+  <a href="#你能用班镜做什么">核心场景</a> ·
+  <a href="#功能亮点与实机界面">功能与界面</a> ·
+  <a href="#系统架构与数据安全">架构与安全</a> ·
+  <a href="#支持的-ai-大模型">模型支持</a> ·
+  <a href="#快速开始">快速部署</a> ·
+  <a href="#交付文档与验收记录">交付文档</a>
+</p>
+
+<p align="center">
+  <img src="assets/dashboard.png" width="100%" alt="班镜 ClassLens 总工作台实机界面">
+</p>
+
+---
 
 ## 为什么做班镜
 
-一张成绩表只能回答这次考了多少分。老师还得想清楚谁需要补课、哪份教案还没准备、哪些家长需要沟通，今天有没有落下的班级事务。分散在表格、文件夹和群消息里的记录，常常需要来回查找。
+一张 Excel 成绩表只能告诉你这次考了多少分。真正花掉一线老师半个晚上的，是后面的那些事：谁连续两次在滑坡、哪几道大题全班错得最多、缺考的同学有没有把平均分拉偏、期中后找家长聊该怎么开口才不制造焦虑，以及明天上午的课表、点名和待办有没有漏项。
 
-班镜希望减少这种来回切换。打开工作台，可以看到当前班级的课程、待办、考勤和近期考试；从得分率分布点进名单，再打开学生档案，进一步安排讲评和跟进。任课教师、班主任和管理者也有各自的演示视角。
+很多老师手里同时开着三四个表格、十几个微信群和一堆零散的 Word 文档。班镜做的事很直接：把这些日常动作收拢到一套可以部署在自己电脑或学校机房的独立软件里。不需要把学生名单上传给陌生 SaaS 平台，也不需要懂编程，安装好就能建班、录分、看图、写沟通草稿、接上自己常用的大模型连续追问学情。
 
-目前提供 Windows 桌面版与单文件 HTML 预览，功能可以直接体验。它仍是本地演示原型，尚未接入真实学校的账号系统或数据服务。
+---
 
-## 快速体验
+## 你能用班镜做什么
 
-### Windows 桌面版（推荐）
+- **一屏管日常**：集中处理今日课表、截止待办、早自习/全日点名（未点名明确记为「未记录」，不自动假定全勤）、请假联动、班会、值日和教师协作。
+- **严谨算成绩**：导入 `.xlsx` / `.xls` / `.csv` 或用向导分步建档，把缺考、免考、未交卷和 0 分彻底分开，支持不同满分的跨考试综合得分率对比。
+- **点击下钻看名单**：从班级分数段柱状图直接点开对应区间学生名单，一键跳进个人成长档案，查看历次趋势、学科雷达、阶段目标与巩固题型。
+- **真流式多轮 AI 助手**：对接 DeepSeek、通义千问、Kimi、智谱 GLM、OpenAI、Claude、Gemini 或校内本地 Ollama；支持自由问答、多轮连续追问、历史会话保存、实时流式输出与随时停止生成。
+- **带脱敏与审核的家校沟通**：调用模型前在后端自动把学生真实姓名和学号替换为代号，生成后自动检查是否误露他人姓名、班级排名或焦虑措辞；所有草稿须教师确认后手动复制发送。
+- **多角色独立隔离**：学校管理员、年级组长、班主任、学科教师各按账号密码登录，任课老师看不到非任教班级和学科的数据，每次敏感操作记入审计日志。
+- **一键出正式文档**：直接导出标准 `.docx`、`.xlsx`、`.pdf`、`.csv` 和可打印图文报告，导出前自动过一遍隐私检查。
+
+---
+
+## 功能亮点与实机界面
+
+### 1. 班级成绩分析与多考对比
+
+支持**单次考试深度分析**和**任意非连续多次考试综合分析**。不同试卷哪怕满分不同（例如 120 分与 100 分混排），系统都会按各场实际满分归一化为得分率后再比较，不简单把原始分相加。点击分数段柱条立即展开该分数段学生名单，悬停任意箱线图、折线图或雷达图可查看详细统计口径。
 
 <p align="center">
- <a href="https://github.com/whukkk/ClassLens/releases/download/v4.9.0/ClassLens-4.9.0-Windows-x64.exe"><strong>⬇ 下载 ClassLens 4.9.0 · Windows x64 便携版</strong></a>
+  <img src="assets/analysis.png" width="100%" alt="班镜 ClassLens 班级成绩分析与下钻名单">
 </p>
 
-1. 从 [Releases](https://github.com/whukkk/ClassLens/releases/latest) 下载 EXE。
-2. 双击打开。班镜 Logo 启动画面先出现，随后自动进入教师工作台。
-3. 选择演示角色和班级，不需要注册班镜账号，也不需要先配置模型。
+### 2. 真流式多轮 AI 教学助手
+
+这不是套着关键词规则的假聊天框。后端通过原生 SSE 流实时转发所选大模型的输出，支持**自由提问、多轮上下文记忆、新建与切换历史会话、重命名/删除会话、以及中途点击「停止生成」立即断开上游请求**。勾选顶部「结合当前班级/考试数据」后，服务端会自动提取当前登录教师授权范围内的学情统计并完成姓名脱敏，让模型基于真实数字回答问题；模型报错或未配置时直接显示清晰原因，绝不伪造回复。
 
 <p align="center">
-  <img src="assets/startup.png" width="460" alt="班镜桌面版 Logo 启动画面">
+  <img src="assets/assistant.png" width="100%" alt="班镜 ClassLens 流式多轮 AI 教学助手">
 </p>
 
-桌面版使用 Windows 的 Microsoft Edge WebView2 Runtime 和 .NET Framework 4.x，因此不必额外打包完整浏览器。若目标电脑缺少 WebView2 Runtime，可从 [微软官方页面](https://developer.microsoft.com/microsoft-edge/webview2/) 获取。当前 EXE 是未签名的演示版；请从本仓库发布页下载，并核对发布页提供的 SHA-256 值。
+### 3. 学生成长档案与教学干预闭环
 
-### 浏览器版
+每个学生拥有独立的历次考试趋势图、个人与班均对比雷达图、阶段目标达标追踪、客观成长记录时间轴、服务端保存的试卷附件以及需要巩固的题型清单。遇到薄弱题型，可以直接交由已配置的大模型生成 3 道由易到难的变式巩固题，或在教学干预页追踪一次辅导前后学生的真实得分率变化。
 
-也可以下载仓库（Code → Download ZIP）并解压，在支持现代网页特性的 Chrome 或 Edge 中打开根目录的 [index.html](index.html)。无需安装前端依赖。
+<p align="center">
+  <img src="assets/students.png" width="100%" alt="班镜 ClassLens 学生个人成长档案">
+</p>
 
-~~~bash
+### 4. 服务端加密的多模型管理与外观定制
+
+在「系统设置」里可以保存多套模型方案（比如日常教研用 DeepSeek，校内离线用本地 Ollama），一键测试接口连通性并拉取可用模型列表。所有 API Key 在写入 SQLite 前都会经过服务端 `AES-256-GCM` 加密，页面仅展示脱敏掩码（如 `sk-li••••1234`），彻底杜绝浏览器明文泄露。界面同时提供多套亮暗主题、玻璃通透度调节与自定义壁纸。
+
+<p align="center">
+  <img src="assets/models.png" width="100%" alt="班镜 ClassLens 服务端加密大模型配置与系统设置">
+</p>
+
+### 5. 首次启用向导与 RBAC 账号权限矩阵
+
+全新部署首次打开时，系统呈现简洁的学校管理员初始化页面，一分钟完成建校、建班与管理员密码设置；之后管理员可在「权限管理」直接为校内老师开通账号、划分班级和学科授权范围、重置密码并查阅完整安全审计日志。
+
+<table>
+  <tr>
+    <td width="50%"><img src="assets/login-setup.png" width="100%" alt="首次启用初始化页面"></td>
+    <td width="50%"><img src="assets/rbac.png" width="100%" alt="账号创建、RBAC 权限矩阵与审计日志"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>首次启用 · 独立账号初始化门户</sub></td>
+    <td align="center"><sub>权限管理 · 账号开通、角色隔离与审计日志</sub></td>
+  </tr>
+</table>
+
+---
+
+## 系统架构与数据安全
+
+班镜采用前后端分离的单体私有化架构，无需额外部署外部数据库中间件，开箱即具备完整的关系型持久化与安全边界：
+
+```mermaid
+flowchart LR
+  subgraph Client["客户端（浏览器 / Windows 桌面端 WebView2）"]
+    UI["模块化前端工作台\n15 个教务与分析视图 · SSE 流式渲染"]
+  end
+
+  subgraph Server["独立后端服务（Node.js 22 + Express）"]
+    Auth["认证与 RBAC 中间件\nscrypt 密码哈希 · HttpOnly 会话 · 角色范围校验"]
+    Biz["核心业务引擎\n统计核算 · 成绩审批 · 教学班务 · Word/Excel/PDF 导出"]
+    AIProxy["AI 代理与隐私网关\nAES-256-GCM 密钥解密 · 流式 PII 脱敏还原 · AbortController"]
+  end
+
+  subgraph Storage["本地私有持久化层（data/）"]
+    DB[("SQLite 3 (WAL)\nPII 与业务表分离 · 会话与审计日志")]
+    Files["服务端文件库\n试卷原件 · 成绩修正证明 · 脱敏运行日志"]
+  end
+
+  LLM["外部 / 本地大模型 API\nDeepSeek · Qwen · OpenAI · Claude · Gemini · Ollama"]
+
+  UI <-->|"HTTP / SSE (同源 Cookie)"| Auth
+  Auth --> Biz
+  Auth --> AIProxy
+  Biz <--> DB
+  Biz <--> Files
+  AIProxy <--> DB
+  AIProxy <-->|"脱敏后 HTTPS / LAN 请求"| LLM
+```
+
+- **真实数据库持久化**：基于 Node.js 22 原生 SQLite 3（WAL 模式，开启外键约束），覆盖账号、会话、学生 PII、考试成绩、小题知识点、试卷元数据、成绩修正、加密模型配置、AI 多轮会话与安全审计日志；重启服务或电脑后数据完整恢复。
+- **PII 隔离与流式脱敏**：学生真实姓名与学号存放在独立 `student_pii` 表；外发大模型前自动替换为 `学生_001` 等代号，流式返回时采用跨块缓冲还原算法实时恢复真实姓名，兼顾隐私与流畅阅读。
+- **成绩修正可追溯**：已入库成绩不可随意覆盖，修改单个分数须填写原因并上传证明材料，经学校管理员审批通过后生效并记入审计日志；批量导入支持一键撤销和历史快照回滚。
+
+---
+
+## 支持的 AI 大模型
+
+| 服务商 / 运行方式 | 协议类型 | Base URL 示例 | 常见模型 | 联网要求 |
+| :--- | :--- | :--- | :--- | :--- |
+| DeepSeek | OpenAI 兼容 | `https://api.deepseek.com/v1` | `deepseek-chat`、`deepseek-reasoner` | 需访问外网 |
+| 阿里云百炼（通义千问） | OpenAI 兼容 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus`、`qwen-max` | 需访问外网 |
+| 月之暗面（Kimi） | OpenAI 兼容 | `https://api.moonshot.cn/v1` | `moonshot-v1-32k` | 需访问外网 |
+| 智谱清言（GLM） | OpenAI 兼容 | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-plus`、`glm-4-flash` | 需访问外网 |
+| OpenAI / SiliconFlow / OpenRouter | OpenAI 兼容 | `https://api.openai.com/v1` | `gpt-4o-mini`、`gpt-4o` | 需访问外网 |
+| Anthropic | Anthropic API | `https://api.anthropic.com` | `claude-sonnet-4-20250514` | 需访问外网 |
+| Google Gemini | Gemini API | `https://generativelanguage.googleapis.com` | `gemini-2.5-flash`、`gemini-2.5-pro` | 需访问外网 |
+| Ollama / vLLM | 本地模型服务 | `http://127.0.0.1:11434/v1` | `qwen2.5:7b`、`deepseek-r1:8b` | 校园内网即可 |
+
+详细配置步骤与费用估算见 [模型接入与配置说明](docs/MODEL_CONFIG.md)。
+
+---
+
+## 快速开始
+
+### 方式一：Windows 全栈桌面包（零开发环境，推荐个人教师使用）
+
+下载并解压发行包 `ClassLens-v5.0.0-Windows-x64-FullStack.zip` 后，直接双击目录中的 **`ClassLens.exe`** 即可。
+
+- 内置完整 Node.js 22 运行时、后端服务、SQLite 数据库与全部依赖，**电脑上不需要预先安装 Node.js 或任何开发工具**。
+- 启动后程序自动在本地拉起后端服务并打开桌面工作台，关闭窗口时自动刷盘并停止后台进程。
+
+### 方式二：从源码或服务端包启动（适合学校局域网多人访问）
+
+需要本机已安装 Node.js `>= 22.5.0`：
+
+```bash
 git clone https://github.com/whukkk/ClassLens.git
 cd ClassLens
-~~~
+npm install
+npm run db:init
+npm start
+```
 
-如浏览器对本地文件有额外限制，可在仓库目录启动静态服务：
+Windows 用户也可在解压 `ClassLens-v5.0.0-Server-Package.zip` 后直接双击 **`Start-ClassLens.bat`**，Linux / macOS 用户运行 `./scripts/start-linux-mac.sh`。浏览器访问 `http://127.0.0.1:3210` 即可进入首次初始化向导。
 
-~~~bash
-python -m http.server 8080
-~~~
+### 方式三：Docker Compose 一键部署
 
-然后访问 http://localhost:8080。桌面版与浏览器版的本地存储彼此独立。
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
 
-## 它能做什么
+检查服务就绪状态：
 
-| 场景 | 在班镜里如何处理 |
-| --- | --- |
-| **日常工作** | 查看今日课程、待办、考勤和学情提醒；遇到尚未完成且超过原截止日期的任务，可选择新的截止时间。 |
-| **教学准备** | 记录教学计划、预计与完成课时、教案、反思和分层作业；已完成课时受计划总量限制。 |
-| **班级事务** | 切换班级或授权班级汇总，管理点名、请假、班会、值日、教师协作与周报。 |
-| **成绩录入** | 建立考试档案，把试卷和成绩归到同一次考试；支持 CSV、XLSX 导入或手动补录。 |
-| **成绩分析** | 单次分析或自行选择多次考试，按学科和班级查看趋势、得分率分布、各科表现、学情解读及学生名单。 |
-| **学生跟进** | 从名单进入个人档案，查看历史成绩、待巩固知识点、教学干预和阶段目标。 |
-| **沟通与报告** | 整理家校沟通草稿、教师工作报告；按实际需要导出数据和分析结果。 |
-| **AI 助手** | 输入自然语言查找功能、创建或调整待办、切换模型、打开考试录入等现有页面与操作。 |
-| **外观与提醒** | 切换主题、自定义壁纸、折叠侧栏；选择是否显示顶部消息和临近截止任务提醒。 |
+```bash
+curl http://127.0.0.1:3210/api/health
+```
 
-### 一场考试，从录入到跟进
+---
 
-**建立档案。** 在成绩管理中创建考试，选择班级、科目和实际满分，再上传试卷、录入或导入成绩。缺考、免考、未录入等状态与真实的 0 分分开处理。
+## 打包与自动化验收
 
-**查看分布。** 成绩分析中的折线图、柱形图、扇形图和雷达图由实际数据绘制。点击得分率分布的柱形，下方会列出该分段的学生；在多次考试分析中，也会标明对应考试与有效实考人次。
+仓库自带一键打包脚本与完整自动化验收套件：
 
-![单次或多次考试分析](assets/analysis.png)
+```bash
+# 运行统计单元测试 + 全栈端到端验收测试（认证、RBAC、加密、SSE 流式、重启恢复、异常与压测）
+npm test
 
-**把统计变成下一步。** 点开学生姓名进入个人档案，结合已有的小题得分判断需要巩固的题型。没有录入小题数据时，页面会提示缺少依据，不从总分推断具体知识点。成绩需要修正时，先提交理由和证明，模拟管理员审核之后才改变生效的成绩。
+# 构建服务端交付包与 Windows x64 全栈桌面交付包（产物输出至 dist/）
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 
-![分数段名单，可以继续进入学生档案](assets/distribution.png)
+# 使用本机 Edge 执行 15 个页面的零开发环境真实浏览器验收
+node tests/browser-e2e.mjs
+```
 
-### 一次报告，不必固定比较哪几场考试
+---
 
-教师可以在综合分析里勾选自己关心的考试。每场试卷不同的满分会先换算为得分率，多次考试的统计以有效实考人次为基础。未选中的考试不会混入综合结果，历史折线参考与单次统计分开。
+## 交付文档与验收记录
 
-分析结果支持导出 XLSX、DOCX、HTML 报告、CSV，以及浏览器打印/PDF。默认报告以班级汇总为主；如确有需要，可以另选匿名或实名学生明细。
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [客户使用手册](docs/USER_MANUAL.md) | 首次初始化、日常排课考勤、成绩导入、学情分析、AI 助手与备份操作指引 |
+| [模型接入与配置说明](docs/MODEL_CONFIG.md) | 主流云端模型与本地 Ollama 配置方法、密钥加密机制、联网要求与成本估算 |
+| [部署与维护说明](docs/DEPLOYMENT.md) | Windows 桌面包、局域网服务端、Docker 部署、数据目录结构、备份迁移与运维排障 |
+| [测试报告与未验证清单](docs/TEST_REPORT.md) | 九项强制验收实测结果、并发性能与内存数据、缺陷修复记录及如实披露的未验证项 |
 
-## 模型配置与 AI 助手
+---
 
-AI 助手保留本地规则模式，也可以配置外部 OpenAI 兼容接口或本地 Ollama 兼容接口。在系统设置中，自行建立多套模型配置：
+## 项目目录结构
 
-- 自定义方案名称、接口地址、模型 ID。
-- 在同一个接口下，添加多个候选模型；支持手动填写，也可以在查询成功后加入接口返回的模型。
-- 保存、编辑、使用或删除配置。在 AI 助手顶部可直接切换已保存的候选模型。
-- API Key 只用于当前页面会话，不作为持久配置或备份内容保存。
-
-![模型配置与多个候选模型](assets/models.png)
-
-一些可尝试的指令：
-
-| 输入 | 工作台的响应 |
-| --- | --- |
-| 新建待办：准备下周数学讲评 | 打开新建待办确认表单 |
-| 完成待办：准备下周数学讲评 | 查找匹配任务，确认后更新状态 |
-| 新建考试 | 打开考试资料与成绩录入向导 |
-| 综合考试分析 | 打开考试选择器 |
-| 配置模型 教学助手 | 打开模型配置并准备填写方案 |
-| 导出成绩分析 | 打开导出选项 |
-
-复杂事项仍通过原有业务表单处理；成绩修正、材料上传、审核与删除等操作不会因为一句自然语言命令就绕过原来的确认流程。模型接口能否连接取决于实际服务、密钥、模型名称与浏览器跨域策略。
-
-![AI 教学助手](assets/assistant.png)
-
-## 界面预览
-
-界面使用柔和的动态色彩和液态玻璃质感，通透但不过分装饰。图表每次进入视野时逐步绘制，菜单与弹窗具有展开反馈；键盘操作、手机屏宽与自定义主题也纳入设计。
-
-顶部提醒仅在当前工作台显示，教师可以单独关闭消息或待办提醒、标记消息已读、静音某次提醒。尚未完成的任务仍保留原截止日期，不因静音而变成已完成。
-
-<p align="center">
-  <img src="assets/mobile.png" width="320" alt="班镜移动屏宽适配">
-</p>
-
-## 本地实现
-
-核心工作台由一个自包含的 HTML 文件组成，内含页面布局、样式、原生 JavaScript、示例数据、本地接口模拟与统计逻辑。Windows 桌面版通过 WebView2 承载同一个页面，启动时展示独立 Logo，并使用固定本地应用来源保存记录。网页本身无需加载外部代码库。
-
-- **数据：** 使用浏览器本地存储保存演示记录；试卷原件存放在 IndexedDB。刷新和重新打开时，是否能恢复取决于浏览器的存储权限与访问来源。
-- **图表：** 使用 SVG 和 DOM 绘制统计图，入场过程改变实际图形几何；最终数据保持原值。
-- **导入导出：** 使用浏览器原生能力处理 CSV、基础 XLSX 和本地 Office 文档导出。含公式的成绩表请先转为数值后再导入。
-- **模型：** 在用户明确填写接口、密钥并启用之后，才会尝试外部调用。连接模型可以工作在本地或远程环境，需自行准备相应服务。
-
-~~~text
+```text
 ClassLens/
-├── index.html          # 可直接打开的完整工作台
-├── README.md           # 项目与使用说明
-├── desktop/
-│   ├── Program.cs      # Windows 原生宿主与启动 Logo
-│   ├── build.ps1       # 固定版本 SDK 的构建脚本
-│   ├── icon.png        # 应用标识
-│   ├── icon.ico        # Windows 软件图标
-│   └── licenses/       # WebView2 SDK 许可与声明
-└── assets/             # 公开演示截图及项目标识
-~~~
+├── server/                 # 独立后端服务（Express + SQLite WAL + AES-256-GCM + 流式 AI 网关）
+│   ├── db/                 # schema.sql、database.js、init.js、store.js
+│   ├── middleware/         # 会话鉴权、安全响应头、脱敏请求日志
+│   ├── services/           # 统计引擎、多模型流式服务、AI 会话、RBAC、教务、导出与导入解析
+│   └── utils/              # AES-256-GCM / scrypt 加密工具、按日滚动脱敏日志
+├── public/                 # 模块化前端工程（HTML / CSS / ES Modules，无构建黑盒）
+├── desktop/                # Windows 全栈桌面启动器（C# WebView2，托管本地真实后端进程）
+├── scripts/                # Windows/Linux 一键启动脚本与正式发版打包脚本
+├── tests/                  # 单元测试、全栈端到端验收套件与真实无头浏览器 15 页验收脚本
+├── docs/                   # 客户手册、模型配置、部署运维与真实测试报告
+├── Dockerfile              # 容器镜像定义
+└── docker-compose.yml      # 容器编排配置
+```
 
-### 从源码构建 Windows 版
+---
 
-适用于有 .NET Framework 4.x 编译器的 64 位 Windows 环境。普通用户直接下载 EXE 即可，不需要执行以下构建步骤。
+## 许可与致谢
 
-~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1
-~~~
-
-脚本从 NuGet 获取固定版本的 Microsoft WebView2 SDK，并核对包及关键文件的 SHA-256 值。构建输出位于 dist 目录，构建副产物不纳入仓库。
-
-## 目前的边界
-
-这一版适合界面评审、产品讨论和使用流程验证。**请不要在公开演示或本地原型里录入真实学生的身份、成绩、联系方式等敏感信息。**
-
-- 角色切换、数据授权、成绩审核均为本地模拟，不等同于生产环境的身份认证和服务端权限保护。
-- 附件上传可以用于本地保存、下载和预览；尚未实现自动识别全部试卷内容、真实微信文件接入或自动批改。试卷原件需另行保存，JSON 备份不含 IndexedDB 中的原始文件。
-- 模型列表可按兼容接口发现，外部模型的真实可用性取决于使用者自己的配置。当前开发验证使用了模拟接口。
-- 已在 Windows 桌面环境、桌面 Chromium 和 320/390 像素宽度的移动视口中做过功能验证；不代表所有 Windows 版本、浏览器或真实手机型号均已验证。
-
-## 后续想解决的问题
-
-- 接入独立的后端、真实教师登录和班级授权，建立可审计的审批流程。
-- 增加规范的考试题目结构、试卷识别和可核查的薄弱题型诊断。
-- 完善本地数据与试卷原件的迁移、备份及恢复。
-- 在不影响数据安全的前提下，让 AI 助手逐步支持更多可确认、可追溯的教务操作。
-
-## 反馈
-
-欢迎从教师的实际工作场景出发提出建议。可以在 Issues 里说明：你想完成哪件事、当前走了哪些步骤、哪个界面让你停下来，以及你期待它怎样工作。报告问题时，请使用虚构示例或脱敏截图。
-
-当前仓库公开提供演示源码与交流版本，班镜应用本身尚未选择开源许可证。WebView2 SDK 的第三方许可和声明见 [desktop/licenses](desktop/licenses)。
-
-> 本仓库截图及预置演示数据均为虚构，不代表任何真实学校或学生。
+本项目桌面端启动器使用 Microsoft Edge WebView2 SDK，相关第三方许可文件保留于 `desktop/licenses/` 目录。欢迎一线教师与开发者提交 Issue 或 Pull Request，一起把日常教务工具做得更顺手、更克制。

@@ -1,16 +1,13 @@
-# Keep only the demo source and curated public docs.
-.env
-.env.*
-*.log
-*.zip
-*.xlsx
-*.docx
-*.pdf
-__pycache__/
 node_modules/
+data/
+dist/
+.env
+*.db
+*.db-wal
+*.db-shm
+*.log
+_smoke*/
+_tmp*/
+_extracted*/
 .DS_Store
 Thumbs.db
-README.draft.md
-dist/
-*.exe
-*.blockmap
