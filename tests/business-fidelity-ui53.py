@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-fidelity-ui-') as tmp,sync_pl
   button(p,'写教学反思').click();d=p.locator('dialog[open]').last;d.locator('textarea').fill('已实际记录教学反思');updated=mut(p,'PUT','/api/teaching/plans/'+plan['plan_id'],lambda:d.get_by_role('button',name='保存',exact=True).click())['plan'];assert updated['reflection']=='已实际记录教学反思'
   expect(p.get_by_text('已实际记录教学反思',exact=False)).to_be_visible();print('PASS 真实课时完成/上限按钮、反思对话框保存和读回',flush=True)
   pm=pagefor(m,base);go(pm,'reports');expect(pm.get_by_role('heading',name='报告中心',exact=True)).to_be_visible();expect(pm.get_by_text('班级周报',exact=False).first).to_be_visible()
-  with pm.expect_download(timeout=12000) as download:pm.get_by_role('link',name='Excel (.xlsx)',exact=True).click()
+  with pm.expect_download(timeout=12000) as download:pm.get_by_role('button',name='Excel (.xlsx)',exact=True).click()
   target=Path(tmp)/'week.xlsx';download.value.save_as(str(target))
   with zipfile.ZipFile(target) as z:assert 'xl/worksheets/sheet1.xml' in z.namelist();assert '本周' in z.read('xl/worksheets/sheet1.xml').decode('utf8')
   print('PASS 无考试时真实班管周报打开、实际XLSX下载解析',flush=True)

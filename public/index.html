@@ -2489,7 +2489,7 @@ dialog[open]::backdrop{animation:v47-backdrop 200ms ease-out}
 <link rel="stylesheet" href="/ai-ui.css">
 <link rel="stylesheet" href="/grade-glass.css">
 <link rel="stylesheet" href="/legacy-content-cards.css">
-<style>body:not(.cl-authenticated) #sidebar,body:not(.cl-authenticated) #page-root,body:not(.cl-authenticated) .topbar{visibility:hidden}#cl-auth{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:linear-gradient(145deg,#dce8f3aa,#eff8f5dd);backdrop-filter:blur(20px);padding:20px;overflow:auto}#cl-auth[hidden]{display:none}#cl-auth .cl-auth-panel{width:min(440px,100%);padding:32px;border-radius:26px;background:#ffffffaa;border:1px solid #fff;box-shadow:0 25px 80px #26456126;color:#20374d}#cl-auth label{display:flex;flex-direction:column;gap:5px;margin:13px 0;font-size:13px}#cl-auth input,#cl-auth textarea{width:100%;min-height:38px}#cl-auth h1{font-size:24px;margin:0 0 8px}#cl-auth button{width:100%;margin-top:16px}#cl-auth [role=alert]{color:#a42d2d;white-space:pre-wrap;margin-top:10px}</style>
+<style>body:not(.cl-authenticated.cl-workspace-ready) #sidebar,body:not(.cl-authenticated.cl-workspace-ready) #page-root,body:not(.cl-authenticated.cl-workspace-ready) .topbar{visibility:hidden}#cl-auth{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:linear-gradient(145deg,#dce8f3aa,#eff8f5dd);backdrop-filter:blur(20px);padding:20px;overflow:auto}#cl-auth[hidden]{display:none}#cl-auth .cl-auth-panel{width:min(440px,100%);padding:32px;border-radius:26px;background:#ffffffaa;border:1px solid #fff;box-shadow:0 25px 80px #26456126;color:#20374d}#cl-auth label{display:flex;flex-direction:column;gap:5px;margin:13px 0;font-size:13px}#cl-auth input,#cl-auth textarea{width:100%;min-height:38px}#cl-auth h1{font-size:24px;margin:0 0 8px}#cl-auth button{width:100%;margin-top:16px}#cl-auth [role=alert]{color:#a42d2d;white-space:pre-wrap;margin-top:10px}</style>
 </head>
 <body>
   <!-- 柔和呼吸环境光底景 -->
@@ -2816,7 +2816,7 @@ const QUICK_COMMANDS = [
   { title: '导出 Word / Excel、打印报告、CSV', sub: '12 类专业报告与班级周报，导出前自动隐私审查', view: 'reports', tag: '报告' }
 ];
 
-let cmdSearchTimer = null;
+let cmdSearchTimer = null,cmdSearchEpoch=0;
 
 function openCommandPalette() {
   const modal = document.getElementById('cmd-backdrop');
@@ -2831,12 +2831,15 @@ function openCommandPalette() {
 }
 
 function closeCommandPalette() {
+  clearTimeout(cmdSearchTimer);cmdSearchEpoch++;
   document.getElementById('cmd-backdrop')?.classList.remove('open');
+  document.getElementById('cmd-results')?.replaceChildren();
 }
 
 function renderCommandResults(rawQ) {
   const box = document.getElementById('cmd-results');
   if (!box) return;
+  clearTimeout(cmdSearchTimer);const epoch=++cmdSearchEpoch,actor=window.ClassLensAuth.actorId();
   const q = String(rawQ || '').trim();
   const qLow = q.toLowerCase();
   const escape=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
@@ -2880,7 +2883,7 @@ function renderCommandResults(rawQ) {
     clearTimeout(cmdSearchTimer);
     cmdSearchTimer = setTimeout(async () => {
       const remote = await window.app.searchRemote(q).catch(() => null);
-      if (remote) renderHtml(remote);
+      if (remote&&epoch===cmdSearchEpoch&&actor===window.ClassLensAuth.actorId()&&document.getElementById('cmd-backdrop')?.classList.contains('open')) renderHtml(remote);
     }, 160);
   }
 }
@@ -2925,6 +2928,7 @@ Object.assign(exports, { syncNavPill, toggleSidebarCollapse, bindSpecularGlint, 
 __def("public/charts.js", function(exports, __req) {
 // 灵动数据驱动图表组件（支持柱状图弹簧生长与点击下钻、SVG 折线自绘、箱线图、雷达图、进度条与 CSV 导出）
 
+const chartEsc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 function renderHistogram(container, buckets, { onBucketClick = null } = {}) {
   if (!container) return;
   if (!buckets?.length) {
@@ -2945,12 +2949,12 @@ function renderHistogram(container, buckets, { onBucketClick = null } = {}) {
                 ? 'linear-gradient(180deg, #4292f4, #1e62c8)'
                 : 'linear-gradient(180deg, #6aa6f0, #4479cc)';
           return `
-            <div class="hist-col" data-bidx="${i}" style="${onBucketClick ? 'cursor:pointer;' : ''}" title="${b.label}：${b.count}人 (${b.ratio}%)${onBucketClick ? ' · 点击查看名单' : ''}">
-              <div class="hist-count tabular">${b.count}人</div>
+            <div class="hist-col" data-bidx="${i}" style="${onBucketClick ? 'cursor:pointer;' : ''}" title="${chartEsc(b.label)}：${chartEsc(b.count)}人 (${chartEsc(b.ratio)}%)${onBucketClick ? ' · 点击查看名单' : ''}">
+              <div class="hist-count tabular">${chartEsc(b.count)}人</div>
               <div class="hist-bar-slot">
                 <div class="hist-bar" style="height:${Math.max(hPct, b.count > 0 ? 6 : 0)}%;background:${grad};animation-delay:${i * 55}ms;"></div>
               </div>
-              <div class="hist-label">${b.short}</div>
+              <div class="hist-label">${chartEsc(b.short)}</div>
             </div>
           `;
         })
@@ -2990,23 +2994,23 @@ function renderTrendLine(container, points, { labelKey = 'title', valueKey = 'av
     <svg class="v47-legacy-trend" viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
       <defs>
         <linearGradient id="${gradId}" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="0.24"/>
-          <stop offset="100%" stop-color="${color}" stop-opacity="0.01"/>
+          <stop offset="0%" stop-color="${chartEsc(color)}" stop-opacity="0.24"/>
+          <stop offset="100%" stop-color="${chartEsc(color)}" stop-opacity="0.01"/>
         </linearGradient>
       </defs>
       ${ticks.map((t) => {
         const y = ys(t);
         return `<line x1="${padX}" y1="${y}" x2="${W - padX}" y2="${y}" stroke="var(--border-strong)" stroke-dasharray="3 4"/>
-                <text x="${padX - 8}" y="${y + 4}" text-anchor="end" fill="var(--ink-3)" font-size="11.5" class="tabular">${t}${unit}</text>`;
+                <text x="${padX - 8}" y="${y + 4}" text-anchor="end" fill="var(--ink-3)" font-size="11.5" class="tabular">${t}${chartEsc(unit)}</text>`;
       }).join('')}
       ${areaD ? `<path class="svg-area-fade" d="${areaD}" fill="url(#${gradId})"/>` : ''}
-      ${points.length > 1 ? `<path class="svg-draw-line" d="${lineD}" fill="none" stroke="${color}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+      ${points.length > 1 ? `<path class="svg-draw-line" d="${lineD}" fill="none" stroke="${chartEsc(color)}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
       ${points.map((p, i) => {
         const x = xs(i), y = ys(vals[i]);
         const shortTitle = String(p[labelKey]).replace(/^20\d\d[春秋上下]?/, '').slice(0, 8);
-        return `<circle class="svg-dot" cx="${x}" cy="${y}" r="5" fill="#fff" stroke="${color}" stroke-width="2.6"><title>${String(p[labelKey]).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}: ${vals[i]}${unit}</title></circle>
-                <text class="v47-value-label" x="${x}" y="${y - 12}" text-anchor="middle" fill="var(--ink-1)" font-size="12" font-weight="750" class="tabular">${vals[i]}${unit}</text>
-                <text x="${x}" y="${H - 12}" text-anchor="middle" fill="var(--ink-3)" font-size="11.5">${shortTitle.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</text>`;
+        return `<circle class="svg-dot" cx="${x}" cy="${y}" r="5" fill="#fff" stroke="${chartEsc(color)}" stroke-width="2.6"><title>${chartEsc(p[labelKey])}: ${vals[i]}${chartEsc(unit)}</title></circle>
+                <text class="v47-value-label" x="${x}" y="${y - 12}" text-anchor="middle" fill="var(--ink-1)" font-size="12" font-weight="750" class="tabular">${vals[i]}${chartEsc(unit)}</text>
+                <text x="${x}" y="${H - 12}" text-anchor="middle" fill="var(--ink-3)" font-size="11.5">${chartEsc(shortTitle)}</text>`;
       }).join('')}
     </svg>
   `;
@@ -3035,13 +3039,13 @@ function renderBoxPlot(container, boxPlots) {
         const yMin = ys(b.min), yQ1=ys(b.q1), yMed=ys(b.median), yQ3 = ys(Math.min(100, b.q3)), yMax = ys(Math.min(100, b.max));
         return `
           <g style="cursor:pointer;">
-            <title>${b.subject}（满分${b.raw.fullScore}）：最低 ${b.raw.min} / Q1 ${b.raw.q1} / 中位 ${b.raw.median} / Q3 ${b.raw.q3} / 最高 ${b.raw.max}</title>
+            <title>${chartEsc(b.subject)}（满分${chartEsc(b.raw.fullScore)}）：最低 ${chartEsc(b.raw.min)} / Q1 ${chartEsc(b.raw.q1)} / 中位 ${chartEsc(b.raw.median)} / Q3 ${chartEsc(b.raw.q3)} / 最高 ${chartEsc(b.raw.max)}</title>
             <g class="v47-box-mark"><line x1="${cx}" y1="${yMax}" x2="${cx}" y2="${yMin}" stroke="var(--blue)" stroke-width="1.6"/>
             <line x1="${cx - bw * 0.36}" y1="${yMax}" x2="${cx + bw * 0.36}" y2="${yMax}" stroke="var(--blue)" stroke-width="1.6"/>
             <line x1="${cx - bw * 0.36}" y1="${yMin}" x2="${cx + bw * 0.36}" y2="${yMin}" stroke="var(--blue)" stroke-width="1.6"/>
             <rect x="${cx - bw / 2}" y="${yQ3}" width="${bw}" height="${Math.max(3, yQ1 - yQ3)}" rx="6" fill="rgba(54,136,236,0.20)" stroke="var(--blue)" stroke-width="1.8"/>
             <line x1="${cx - bw / 2}" y1="${yMed}" x2="${cx + bw / 2}" y2="${yMed}" stroke="var(--green)" stroke-width="2.8" stroke-linecap="round"/>
-            </g><text x="${cx}" y="${H - 11}" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="650">${b.subject}</text>
+            </g><text x="${cx}" y="${H - 11}" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="650">${chartEsc(b.subject)}</text>
           </g>
         `;
       }).join('')}
@@ -3068,11 +3072,11 @@ function renderRadarChart(container, items) {
       ${items.map((it, i) => {
         const [ex, ey] = pt(i, maxR), [lx, ly] = pt(i, maxR + 21);
         return `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="var(--border)"/>
-                <text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="650">${it.label}</text>`;
+                <text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="middle" fill="var(--ink-2)" font-size="12" font-weight="650">${chartEsc(it.label)}</text>`;
       }).join('')}
       ${hasSecondary ? `<polygon class="v47-radar-value" points="${secPts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}" fill="rgba(30,143,113,0.14)" stroke="var(--green)" stroke-width="1.8" stroke-dasharray="4 3"/>` : ''}
       <polygon class="svg-area-fade v47-radar-value" points="${primaryPts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}" fill="rgba(54,136,236,0.20)" stroke="var(--blue)" stroke-width="2.4"/>
-      ${primaryPts.map(([x, y], i) => `<circle class="svg-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.8" fill="var(--blue)"><title>${items[i].label}: ${items[i].value}%</title></circle>`).join('')}
+      ${primaryPts.map(([x, y], i) => `<circle class="svg-dot" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.8" fill="var(--blue)"><title>${chartEsc(items[i].label)}: ${chartEsc(items[i].value)}%</title></circle>`).join('')}
     </svg>
   `;
 }
@@ -3087,16 +3091,16 @@ function renderHorizontalBars(container, items, { colorFn } = {}) {
   container.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:11px;">
       ${items.map((it, idx) => {
-        const pct = Math.min(100, Math.round((Number(it.value || 0) / (it.max || maxVal)) * 100));
+        const pct = Math.max(0,Math.min(100, Math.round((Number(it.value || 0) / (it.max || maxVal)) * 100))) || 0;
         const col = colorFn ? colorFn(it, idx) : 'var(--blue)';
         return `
           <div>
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:4px;gap:8px;">
-              <span style="font-weight:650;color:var(--ink-1);">${it.label}${it.sub ? ` <span style="font-weight:400;color:var(--ink-3);">${it.sub}</span>` : ''}</span>
-              <span class="tabular" style="font-weight:750;color:${col};white-space:nowrap;">${it.display ?? `${it.value}${it.unit || ''}`}</span>
+              <span style="font-weight:650;color:var(--ink-1);">${chartEsc(it.label)}${it.sub ? ` <span style="font-weight:400;color:var(--ink-3);">${chartEsc(it.sub)}</span>` : ''}</span>
+              <span class="tabular" style="font-weight:750;color:${chartEsc(col)};white-space:nowrap;">${chartEsc(it.display ?? `${it.value}${it.unit || ''}`)}</span>
             </div>
             <div style="height:9px;border-radius:999px;background:rgba(22,56,98,0.07);overflow:hidden;">
-              <div class="v47-meter-fill" style="height:100%;width:${pct}%;background:${col};border-radius:999px;transition:width 460ms var(--spring-soft);"></div>
+              <div class="v47-meter-fill" style="height:100%;width:${pct}%;background:${chartEsc(col)};border-radius:999px;transition:width 460ms var(--spring-soft);"></div>
             </div>
           </div>
         `;
@@ -3114,15 +3118,15 @@ function heatmapCellStyle(rate, status) {
 }
 
 function downloadTableCsv(filename, headers, rows) {
-  const escCsv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const escCsv = (v) => {let t=String(v??'');if(typeof v!=='number'&&/^[\s\uFEFF]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
   const csv = '\uFEFF' + [headers.map(escCsv).join(','), ...rows.map((r) => r.map(escCsv).join(','))].join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename.endsWith('.csv') ? filename : filename + '.csv';
-  a.click();
-  URL.revokeObjectURL(url);
+  document.body.append(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1500);
 }
 
 Object.assign(exports, { renderHistogram, renderTrendLine, renderBoxPlot, renderRadarChart, renderHorizontalBars, heatmapCellStyle, downloadTableCsv });
@@ -3317,7 +3321,7 @@ async function renderUnifiedDashboard(root) {
             <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;">
               <button class="btn btn-primary btn-sm" onclick="window.app.navigate('scores')">去上传成绩表</button>
               
-              <a class="btn btn-ghost btn-sm" href="${authHref('/api/import/template')}">下载模板 (.csv)</a>
+              <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref('/api/import/template')}">下载模板 (.csv)</button>
             </div>
           </div>
         `}
@@ -3979,7 +3983,7 @@ async function renderClassAffairsView(root) {
                 <button class="seg-tab ${weeklyMode === 'internal' ? 'active' : ''}" onclick="window.wb.setWeeklyMode('internal')">班级管理员内部工作版</button>
               </div>
               <button class="btn btn-primary btn-sm" onclick="window.wb.copyWeekly()">一键复制周报</button>
-              <a class="btn btn-green btn-sm" href="${authHref(`/api/reports/export?type=${weeklyMode === 'public' ? 'class_weekly_public' : 'class_weekly_internal'}&className=${encodeURIComponent(activeCls)}&examId=${encodeURIComponent(state.activeExamId || '')}&format=word`)}">导出 Word (.docx)</a>
+              <button type="button" class="btn btn-green btn-sm" data-cl-download="${authHref(`/api/reports/export?type=${weeklyMode === 'public' ? 'class_weekly_public' : 'class_weekly_internal'}&className=${encodeURIComponent(activeCls)}&examId=${encodeURIComponent(state.activeExamId || '')}&format=word`)}">导出 Word (.docx)</button>
             </div>
           </div>
           <div class="inset" style="margin-bottom:12px;${weeklyRes.privacyCheck.passed ? 'background:var(--green-soft);color:#145b46;' : 'background:var(--danger-soft);color:var(--danger);'}font-size:12.5px;font-weight:600;">
@@ -4056,8 +4060,10 @@ window.wb = {
     await refreshBootstrap(); await renderCurrentView(); toast('已新增待办');
   },
   markNotifRead: async (id) => {
-    await api(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PUT' });
-    await refreshBootstrap(); await renderCurrentView();
+    try{await api(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PUT' })}
+    catch(e){toast('通知未能标记已读，请重试：'+e.message);return false}
+    try{await refreshBootstrap();await renderCurrentView()}catch(e){toast('通知已标记已读，但刷新失败，请重新打开页面')}
+    return true;
   },
   v4EditPlan:async(id)=>{const {plans}=await api('/api/teaching/plans?className='+encodeURIComponent(state.activeClass));const p=plans.find(x=>x.plan_id===id);if(!p)return;const result=await window.v4Form('修改教学计划',[['unit_title','课题',p.unit_title],['textbook_version','教材',p.textbook_version],['planned_hours','预计课时',p.planned_hours,'number'],['objectives','教学目标',p.objectives,'textarea'],['key_points','重难点',p.key_points,'textarea'],['reflection','教学反思',p.reflection,'textarea']]);if(!result)return;result.planned_hours=Number(result.planned_hours);if(!result.unit_title.trim()||result.planned_hours<1){toast('请填写课题及有效课时');return}await api('/api/teaching/plans/'+encodeURIComponent(id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...result,expectedRevision:p.revision||null})});await renderCurrentView();toast('计划已更新')},
   v4DeletePlan:async(id)=>{if(!confirm('确认删除本条教学计划？'))return;await api('/api/teaching/plans/'+encodeURIComponent(id),{method:'DELETE'});await renderCurrentView();toast('已删除计划')},
@@ -4486,7 +4492,7 @@ async function renderTemplatesView(root) {
             <h2 class="section-title">成绩导入模板</h2>
             <p class="section-sub">真实 UTF-8 CSV 横表模板（学号、姓名、年级、班级、考试名称、考试日期、数学示例列、教师备注）。请按授权学科替换示例列，导入前核对映射。</p>
           </div>
-          <a class="btn btn-primary btn-sm" href="/api/import/template">下载标准 CSV 模板（可用 Excel 打开）</a>
+          <button type="button" class="btn btn-primary btn-sm" data-cl-download="/api/import/template">下载标准 CSV 模板（可用 Excel 打开）</button>
         </div>
         <div class="grid grid-3" style="gap:10px;">
           <div class="inset"><strong>横表多科格式</strong><div style="font-size:12px;color:var(--ink-3);margin-top:4px;">一行一名学生，学科列可写「数学(120)」，小题写「数学_第17题_二次函数(24)」。</div></div>
@@ -4522,7 +4528,7 @@ async function renderTemplatesView(root) {
             <label>模板名称 <input id="tpl-name" class="input" style="width:100%;margin-top:4px;" placeholder="例如：月考温和沟通简版" required/></label>
             <label>模板类型 <select id="tpl-kind" class="select" style="width:100%;margin-top:4px;" onchange="window.v2.templateKind(this.value)">${managerial?'<option value="comm">家校沟通模板</option>':''}<option value="report">分析报告模板</option></select></label>
             <div id="tpl-comm" ${managerial?'':'hidden'}><label>沟通拟稿补充要求（请脱敏）<input id="tpl-note" class="input" style="width:100%;margin-top:4px;" placeholder="例如：语气温和，建议简短" /></label><label>字数<select id="tpl-length" class="select"><option value="short">简洁</option><option value="medium" selected>适中</option><option value="long">细致</option></select></label><label><input id="tpl-comm-hide" type="checkbox" checked/> 隐藏具体分数</label></div>
-            <div id="tpl-report" ${managerial?'hidden':''}><label>报告标题（选填）<input id="tpl-report-title" class="input" /></label><label>报告类型<select id="tpl-report-type" class="select">${(state.bootstrap.reportTypes||[]).filter(r=>managerial||!['class_weekly_public','class_weekly_internal','parent_meeting','comm_log'].includes(r.id)).map(r=>`<option value="${esc(r.id)}">${esc(r.title)}</option>`).join('')}</select></label><label><input id="tpl-report-hide" type="checkbox" /> 隐藏具体分数</label><label><input id="tpl-sign" type="checkbox" checked /> 附教师签字区</label></div>
+            <div id="tpl-report" ${managerial?'hidden':''}><label>报告标题（选填）<input id="tpl-report-title" class="input" /></label><label>报告类型<select id="tpl-report-type" class="select">${(state.bootstrap.reportTypes||[]).filter(r=>managerial||!['class_weekly_public','class_weekly_internal','parent_meeting'].includes(r.id)).map(r=>`<option value="${esc(r.id)}">${esc(!managerial&&r.id==='comm_log'?'本人沟通记录表':r.title)}</option>`).join('')}</select></label><label><input id="tpl-report-hide" type="checkbox" /> 隐藏具体分数</label><label><input id="tpl-sign" type="checkbox" checked /> 附教师签字区</label></div>
             <button class="btn btn-green" type="submit">保存模板</button>
           </form>
         </div>
@@ -4571,10 +4577,10 @@ async function renderRbacView(root) {
   root.append(guide);
   await window.ClassLensAuth.adminAccounts(document.getElementById('cl-account-admin'),u);
   const audit=document.createElement('section');audit.className='card';const h=document.createElement('h2');h.className='section-title';h.textContent='业务操作日志';audit.append(h);
-  const desc=document.createElement('p');desc.className='section-sub';desc.textContent='根据当前授权范围显示，包含操作人、时间、资源、变更内容及结果。';audit.append(desc);
+  const desc=document.createElement('p');desc.className='section-sub';desc.textContent='根据当前授权范围显示操作人、时间、资源、变更内容及结果。导入历史标注来源未核验，不能作为本机已核实的审计凭据。';audit.append(desc);
   const tableHost=document.createElement('div');tableHost.className='table-wrap';audit.append(tableHost);
   const controls=document.createElement('div');controls.className='v41-score-toolbar';audit.append(controls);const prev=document.createElement('button'),next=document.createElement('button'),msg=document.createElement('span');prev.className=next.className='btn btn-ghost btn-sm';prev.textContent='上一页';next.textContent='下一页';controls.append(prev,msg,next);root.append(audit);
-  let offset=0;async function load(){try{const data=await api('/api/v4/audit?offset='+offset+'&limit=100'),logs=data.auditLogs||[];tableHost.replaceChildren();const t=document.createElement('table');t.className='data-table';const hd=document.createElement('thead'),tr=document.createElement('tr');for(const name of ['时间','操作人','班级 / 学科','操作','资源','详情','结果']){const th=document.createElement('th');th.textContent=name;tr.append(th)}hd.append(tr);t.append(hd);const body=document.createElement('tbody');const actions={SCORE_DIRECT_UPDATE:'直接修改成绩',SCORE_CORRECTION_APPROVED:'批准成绩修改',SCORE_CORRECTION_REJECTED:'驳回成绩修改',SCORE_CORRECTION_REQUEST:'提交成绩修改申请',EXAM_CREATE:'创建考试',STUDENT_REGISTER:'登记学生'};function detail(l){try{const x=JSON.parse(l.detail);if(Object.hasOwn(x,'oldScore')&&Object.hasOwn(x,'newScore')){const score=(v,st)=>st==='PRESENT'?String(v??'—'):({ABSENT:'缺考',EXEMPT:'免考',NO_SUBMIT:'未交卷'}[st]||'—');return '原成绩 '+score(x.oldScore,x.oldStatus)+' → 新成绩 '+score(x.newScore,x.newStatus)+(x.applicationId?' · 已关联申请':'')+(x.reason?' · '+x.reason:'')}return l.detail}catch{return l.detail}}for(const l of logs){const r=document.createElement('tr');for(const v of [l.created_at?.replace('T',' ').slice(0,19)||'—',l.user_name||'—',[l.class_name,l.subject].filter(Boolean).join(' / ')||'—',actions[l.action]||l.action,l.resource,detail(l),l.result==='DENY'?'已拒绝':l.result==='ALLOW'?'已完成':l.result]){const td=document.createElement('td');td.textContent=v||'—';r.append(td)}body.append(r)}t.append(body);tableHost.append(t);msg.textContent='共 '+(data.total||0)+' 条 · '+(data.total?offset+1:0)+'—'+(offset+logs.length);prev.disabled=offset===0;next.disabled=offset+logs.length>=data.total}catch(e){tableHost.textContent='日志加载失败：'+e.message;prev.disabled=next.disabled=true}}
+  let offset=0;async function load(){try{const data=await api('/api/v4/audit?offset='+offset+'&limit=100'),logs=data.auditLogs||[];tableHost.replaceChildren();const t=document.createElement('table');t.className='data-table';const hd=document.createElement('thead'),tr=document.createElement('tr');for(const name of ['时间','操作人','班级 / 学科','操作','资源','详情','结果']){const th=document.createElement('th');th.textContent=name;tr.append(th)}hd.append(tr);t.append(hd);const body=document.createElement('tbody');const actions={SCORE_DIRECT_UPDATE:'直接修改成绩',SCORE_CORRECTION_APPROVED:'批准成绩修改',SCORE_CORRECTION_REJECTED:'驳回成绩修改',SCORE_CORRECTION_REQUEST:'提交成绩修改申请',EXAM_CREATE:'创建考试',STUDENT_REGISTER:'登记学生'};function detail(l){try{const x=JSON.parse(l.detail);if(Object.hasOwn(x,'oldScore')&&Object.hasOwn(x,'newScore')){const score=(v,st)=>st==='PRESENT'?String(v??'—'):({ABSENT:'缺考',EXEMPT:'免考',NO_SUBMIT:'未交卷'}[st]||'—');return '原成绩 '+score(x.oldScore,x.oldStatus)+' → 新成绩 '+score(x.newScore,x.newStatus)+(x.applicationId?' · 已关联申请':'')+(x.reason?' · '+x.reason:'')}return l.detail}catch{return l.detail}}for(const l of logs){const r=document.createElement('tr');for(const v of [l.created_at?.replace('T',' ').slice(0,19)||'—',l.user_name||'—',[l.class_name,l.subject].filter(Boolean).join(' / ')||'—',actions[l.action]||l.action,l.resource,detail(l),l.restored_unverified===true?'导入历史·来源未核验（原记录：'+(l.result||'—')+'）':l.result==='DENY'?'已拒绝':l.result==='ALLOW'?'已完成':l.result]){const td=document.createElement('td');td.textContent=v||'—';r.append(td)}body.append(r)}t.append(body);tableHost.append(t);msg.textContent='共 '+(data.total||0)+' 条 · '+(data.total?offset+1:0)+'—'+(offset+logs.length);prev.disabled=offset===0;next.disabled=offset+logs.length>=data.total}catch(e){tableHost.textContent='日志加载失败：'+e.message;prev.disabled=next.disabled=true}}
   prev.onclick=()=>{offset=Math.max(0,offset-100);load()};next.onclick=()=>{offset+=100;load()};await load();
 }
 async function saveUserRbac(){toast('权限只能通过上级账号开通或审批，不能自行修改角色。')}
@@ -4725,8 +4731,8 @@ async function renderCommunicationsView(root) {
             <p class="section-sub">仅生成草稿，不自动发送微信或短信；内置合规检查器严禁泄露他人姓名、成绩或排名</p>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <a class="btn btn-ghost btn-sm" href="${authHref(`/api/reports/export?type=comm_log&examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}&format=excel`)}">导出 Excel (.xlsx)</a>
-            <a class="btn btn-ghost btn-sm" href="${authHref(`/api/reports/export?type=comm_log&examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}&format=word`)}">导出 Word (.docx)</a>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref(`/api/reports/export?type=comm_log&examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}&format=excel`)}">导出 Excel (.xlsx)</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref(`/api/reports/export?type=comm_log&examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}&format=word`)}">导出 Word (.docx)</button>
             <button id="batch-comm-btn" class="btn btn-green btn-sm" onclick="window.extra.batchGenerateComms()">在助手中起草分组沟通建议</button>
           </div>
         </div>
@@ -4866,7 +4872,7 @@ async function renderReportsView(root) {
     api(`/api/students?examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}`),
     api(`/api/analysis/class?examId=${encodeURIComponent(state.activeExamId)}&className=${encodeURIComponent(state.activeClass)}`)
   ]):[{students:[]},{subjectStats:[]}];
-  const types=(state.bootstrap.reportTypes||[]).filter(t=>(state.activeExamId||t.id.startsWith('class_weekly'))&&(managerial||(!t.id.startsWith('class_weekly')&&t.id!=='parent_meeting'&&t.id!=='comm_log')));
+  const types=(state.bootstrap.reportTypes||[]).filter(t=>(state.activeExamId||t.id.startsWith('class_weekly'))&&(managerial||(!t.id.startsWith('class_weekly')&&t.id!=='parent_meeting')));
   if(!types.length){root.innerHTML='<div class="card">没有授权报告类型。</div>';return;}
   const subjects = analysis.subjectStats.map((s) => s.subject);
   if(!students.some(s=>s.student_uid===state.reportStudentUid))state.reportStudentUid=students[0]?.student_uid||null;
@@ -4884,8 +4890,8 @@ async function renderReportsView(root) {
         <div class="grid grid-4" style="gap:8px;">
           ${types.map((t) => `
             <button class="inset" style="text-align:left;cursor:pointer;padding:10px;${t.id === activeType.id ? 'border-color:var(--blue);background:var(--blue-soft);' : ''}" onclick="window.extra.selectReportType('${jesc(t.id)}')">
-              <div style="font-weight:700;font-size:12.5px;color:${t.id === activeType.id ? 'var(--blue)' : 'var(--ink-1)'};">${esc(t.title)}</div>
-              <div style="font-size:11px;color:var(--ink-3);margin-top:2px;">${esc(t.desc)}</div>
+              <div style="font-weight:700;font-size:12.5px;color:${t.id === activeType.id ? 'var(--blue)' : 'var(--ink-1)'};">${esc(!managerial&&t.id==='comm_log'?'本人沟通记录表':t.title)}</div>
+              <div style="font-size:11px;color:var(--ink-3);margin-top:2px;">${esc(!managerial&&t.id==='comm_log'?'仅显示当前考试中本人创建且在授权班级、学科内的沟通记录。':t.desc)}</div>
             </button>
           `).join('')}
         </div>
@@ -4901,10 +4907,10 @@ async function renderReportsView(root) {
             <label><input type="checkbox" ${state.reportShowSig ? 'checked' : ''} onchange="window.extra.setReportOpt('reportShowSig',this.checked)"/> 含教师签字区</label>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${preview.privacyCheck?.passed===false?'<span class="pill pill-danger">隐私检查未通过，禁止导出或打印</span>':`<a class="btn btn-primary btn-sm" href="${authHref(`/api/reports/export?${qs}&format=word`)}">Word (.docx)</a>
-            <a class="btn btn-green btn-sm" href="${authHref(`/api/reports/export?${qs}&format=excel`)}">Excel (.xlsx)</a>
-            <a class="btn btn-ghost btn-sm" href="${authHref(`/api/reports/export?${qs}&format=html`)}">打印报告 (.html)</a>
-            <a class="btn btn-ghost btn-sm" href="${authHref(`/api/reports/export?${qs}&format=csv`)}">CSV</a>
+            ${preview.privacyCheck?.passed===false?'<span class="pill pill-danger">隐私检查未通过，禁止导出或打印</span>':`<button type="button" class="btn btn-primary btn-sm" data-cl-download="${authHref(`/api/reports/export?${qs}&format=word`)}">Word (.docx)</button>
+            <button type="button" class="btn btn-green btn-sm" data-cl-download="${authHref(`/api/reports/export?${qs}&format=excel`)}">Excel (.xlsx)</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref(`/api/reports/export?${qs}&format=html`)}">打印报告 (.html)</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref(`/api/reports/export?${qs}&format=csv`)}">CSV</button>
             <button class="btn btn-ghost btn-sm" onclick="window.print()">打印预览</button>`}
           </div>
         </div>
@@ -4975,12 +4981,12 @@ async function renderSettingsView(root) {
       <div class="card" id="classlens-ai-settings"></div>
       <div class="card">
         <h2 class="section-title">数据备份与恢复</h2>
-        <p class="section-sub" style="margin-bottom:12px;">请妥善保管导出的备份文件，恢复操作可能覆盖现有记录。</p>
+        <p class="section-sub" style="margin-bottom:12px;">请妥善保管导出的备份文件，恢复操作可能覆盖现有记录。清空当前业务数据不会删除账号、班级及系统设置、审计与成绩修改历史、AI 会话和个人偏好。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <a class="btn btn-ghost btn-sm" href="${authHref('/api/data/backup')}">导出全量 JSON 备份</a>
+          <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref('/api/data/backup')}">导出全量 JSON 备份</button>
           <label class="btn btn-ghost btn-sm" style="cursor:pointer;">从完整 JSON 备份恢复<input type="file" accept=".json" style="display:none;" onchange="window.extra.restoreJsonBackup(this.files[0])"/></label>
           
-          <button class="btn btn-danger btn-sm" onclick="window.extra.clearAllLocalData()">彻底清空全部数据</button>
+          <button class="btn btn-danger btn-sm" onclick="window.extra.clearAllLocalData()">清空当前业务数据</button>
         </div>
       </div>
     </div>
@@ -5020,21 +5026,21 @@ async function saveAllSubjectRules() {
 
 async function restoreJsonBackup(file) {
   if (!file) return;
-  if(!confirm('恢复此备份可能覆盖当前业务数据。请先备份现有记录，确认继续？'))return;
+  if(!confirm('恢复此备份可能覆盖当前业务数据。请先备份现有记录。旧版或其他设备备份的来源可能无法核验；其中导入历史将标注“来源未核验”，不可作为本机已核实的审计凭据。确认继续？'))return;
   try {
     const payload = JSON.parse(await file.text());
-    await api('/api/data/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const result=await api('/api/data/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     await refreshBootstrap(); await navigate('dashboard');
-    toast('已恢复备份数据');
+     if(result.sourceVerified===false){toast('已恢复备份数据 · 来源未核验');alert('备份数据已恢复并通过结构校验，但来源未核验（旧版或其他设备备份）。导入历史不可作为本机已核实的审批、变更或审计凭据。')}else if(result.sourceVerified===true)toast('已恢复备份数据 · 本机签名已核验');else toast('已恢复备份数据，来源核验状态未知');
   } catch (err) { toast('恢复失败：' + err.message); }
 }
 
 async function clearAllLocalData() {
-  if (!window.confirm('确定清空全部学生、成绩与沟通数据吗？此操作无法直接撤销，请先导出并妥善保存完整备份。')) return;
+  if (!window.confirm('确定清空当前学生、考试成绩、教学、班级事务与沟通等业务数据及业务附件吗？账号、班级和系统设置、审计及成绩修改历史、AI 会话与个人偏好将保留。此操作无法直接撤销，请先导出并妥善保存备份。')) return;
   await api('/api/data/clear', { method: 'POST' });
   state.activeExamId = null; state.chatHistory = [];
   await refreshBootstrap(); await navigate('dashboard');
-  toast('已清空全部业务数据');
+  toast('当前业务数据已清空；账号、班级、审计和成绩修改历史等已保留。');
 }
 
 window.extra = {
@@ -5120,7 +5126,33 @@ const state = {
 
 async function api(url,options={}){return window.classlensFetch(url,options)}
 window.addEventListener('unhandledrejection',event=>{event.preventDefault();toast(event.reason?.message||'操作未完成，请重试')});
-function authHref(url){return url;}
+function authHref(url){return esc(url);}
+document.addEventListener('click',async event=>{
+  const button=event.target.closest?.('button[data-cl-download]');
+  if(!button)return;event.preventDefault();
+  if(button.disabled)return;
+  if(!document.body.classList.contains('cl-authenticated'))return;
+  const actor=window.ClassLensAuth.actorId();if(!actor)return;
+  button.disabled=true;button.setAttribute('aria-busy','true');
+  try {
+    const url=new URL(button.dataset.clDownload,location.href);
+    if(url.origin!==location.origin||!['/api/import/template','/api/reports/export','/api/data/backup'].includes(url.pathname))throw Error('下载地址无效');
+    const res=await window.classlensFetch(url.href,{rawResponse:true});
+    const disposition=res.headers.get('content-disposition')||'';
+    const extended=disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const ordinary=disposition.match(/filename="([^"]+)"|filename=([^;]+)/i);
+    const extension={word:'docx',excel:'xlsx',html:'html',csv:'csv'}[url.searchParams.get('format')];
+    let name=ordinary&&(ordinary[1]||ordinary[2])||(url.pathname==='/api/data/backup'?'班镜数据备份.json':url.pathname==='/api/import/template'?'成绩导入模板.csv':'班镜报告.'+(extension||'bin'));
+    try{if(extended)name=decodeURIComponent(extended[1])}catch{}
+    name=name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_');
+    const blob=await res.blob();
+    if(actor!==window.ClassLensAuth.actorId())throw Error('账号已切换，本次下载已取消');
+    const objectUrl=URL.createObjectURL(blob);
+    const a=document.createElement('a');a.href=objectUrl;a.download=name;document.body.append(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(objectUrl);a.remove()},1500);
+  } catch(e){toast(e.message||'下载失败，请重试')}
+  finally{button.disabled=false;button.removeAttribute('aria-busy')}
+});
 let toastTimer = null;
 function toast(msg) {
   const el = document.getElementById('toast');
@@ -5211,7 +5243,7 @@ async function refreshBootstrap() {
 }
 
 function v42ResetScope(){
- v47NoticeReset();
+ onGlobalSearch('');window.fluid?.closeCommandPalette();v47NoticeReset();
  const root=document.getElementById('page-root');if(root){root.classList.add('v42-private-transition');root.innerHTML='';}
  document.getElementById('v43-page-tools')?.remove();v42RenderToken++;state.selectedCommId=null;state.reportStudentUid=null;state.reportSubject=null;state.chatHistory=[];state.v43NameSearch='';state.trendFilter='ALL';v43Snapshot=null;state.selectedStudentUid=null;state.commStudentUid=null;state.studentSearch='';state.resourceSearch='';window.__lastHeatmap=null;
  window.v42LeaveProof=null;
@@ -5258,22 +5290,37 @@ async function navigate(view, opts = {}) {
   await renderCurrentView();
 }
 
+let notificationRequestSeq=0;
 async function toggleNotifications() {
   const pop = document.getElementById('notif-popover');
   if (!pop) return;
+  const ticket=++notificationRequestSeq;
   if (pop.classList.contains('open')) {
     pop.classList.remove('open');
     return;
   }
-  const { notifications } = await api('/api/notifications').catch(() => ({ notifications: [] }));
+  pop.innerHTML='<strong>通知中心</strong><p role="status" class="section-sub">正在读取通知…</p>';
+  pop.classList.add('open');
+  let notifications;
+  try {
+    const result=await api('/api/notifications');
+    if(!Array.isArray(result?.notifications))throw Error('通知响应格式异常');
+    notifications=result.notifications;
+  } catch(e) {
+    if(ticket!==notificationRequestSeq||!pop.classList.contains('open'))return;
+    pop.innerHTML='<strong>通知中心</strong><p role="alert" class="section-sub">通知读取失败，请检查连接后重试。</p><button type="button" class="btn btn-ghost btn-sm" data-retry>重新读取</button>';
+    pop.querySelector('[data-retry]').onclick=()=>{pop.classList.remove('open');toggleNotifications()};
+    return;
+  }
+  if(ticket!==notificationRequestSeq||!pop.classList.contains('open'))return;
   pop.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <strong style="font-size:13.5px;">通知中心</strong>
-      <button class="btn btn-ghost btn-sm" onclick="window.wb.markNotifRead('ALL');document.getElementById('notif-popover').classList.remove('open');">全部已读</button>
+      <button class="btn btn-ghost btn-sm" onclick="this.disabled=true;window.wb.markNotifRead('ALL').then(ok=>{if(ok)document.getElementById('notif-popover').classList.remove('open')}).finally(()=>this.disabled=false)">全部已读</button>
     </div>
     <div style="display:flex;flex-direction:column;gap:6px;">
       ${notifications.slice(0, 6).map((n) => `
-        <button class="inset" style="text-align:left;cursor:pointer;padding:9px 10px;${n.read ? 'opacity:0.62;' : 'border-left:3px solid var(--blue);'}" onclick="window.wb.markNotifRead('${jesc(n.notif_id)}');window.app.navigate('${jesc(n.view || 'dashboard')}')">
+        <button class="inset" style="text-align:left;cursor:pointer;padding:9px 10px;${n.read ? 'opacity:0.62;' : 'border-left:3px solid var(--blue);'}" onclick="this.disabled=true;window.wb.markNotifRead('${jesc(n.notif_id)}').then(ok=>{if(ok)window.app.navigate('${jesc(n.view || 'dashboard')}')}).finally(()=>this.disabled=false)">
           <div style="font-weight:700;font-size:12.5px;">${esc(n.title)}</div>
           <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px;">${esc(n.detail)}</div>
         </button>
@@ -5300,19 +5347,20 @@ function toggleMobileMenu(open){
   if(innerWidth<=860){if(open)side?.querySelector('.v46-mobile-close button')?.focus();else if(hadFocus)document.querySelector('.mobile-menu-btn')?.focus()}
 }
 
-let searchTimer = null;
+let searchTimer = null,searchEpoch=0;
 function onGlobalSearch(val) {
   const box = document.getElementById('global-search-results');
   const q = String(val || '').trim();
-  if (!q) { if (box) box.style.display = 'none'; return; }
-  clearTimeout(searchTimer);
+  clearTimeout(searchTimer);const epoch=++searchEpoch,actor=window.ClassLensAuth.actorId(),examId=state.activeExamId;
+  if (!box||!actor||!q) { if (box){box.style.display = 'none';box.replaceChildren()} return; }
   searchTimer = setTimeout(async () => {
     try {
-      const res = await api(`/api/search?q=${encodeURIComponent(q)}&examId=${encodeURIComponent(state.activeExamId || '')}`);
+      const res = await api(`/api/search?q=${encodeURIComponent(q)}&examId=${encodeURIComponent(examId || '')}`);
+      if(epoch!==searchEpoch||actor!==window.ClassLensAuth.actorId()||examId!==state.activeExamId||!box.isConnected)return;
       const parts = [];
       if (res.students.length) {
         parts.push(`<div style="font-size:11px;color:var(--ink-3);margin-bottom:4px;">授权学生 (${res.students.length})</div>`);
-        res.students.forEach((s) => parts.push(`<button class="nav-btn" style="padding:6px 8px;font-size:12.5px;" onclick="window.app.navigate('students',{studentUid:'${jesc(s.student_uid)}'})"><span>${esc(s.real_name)} · ${esc(s.class_name)}</span><span class="tabular" style="color:var(--blue);">${s.compositeRate ?? '—'}%</span></button>`));
+        res.students.forEach((s) => parts.push(`<button class="nav-btn" style="padding:6px 8px;font-size:12.5px;" onclick="window.app.navigate('students',{studentUid:'${jesc(s.student_uid)}'})"><span>${esc(s.real_name)} · ${esc(s.class_name)}</span><span class="tabular" style="color:var(--blue);">${esc(s.compositeRate ?? '—')}%</span></button>`));
       }
       if (res.exams.length) {
         parts.push(`<div style="font-size:11px;color:var(--ink-3);margin:6px 0 4px;">考试批次</div>`);
@@ -5331,7 +5379,7 @@ function onGlobalSearch(val) {
 
 window.clElement=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e};
 window.clCopyText=async function(text){
- if(!text)return false;
+ if(!text)return false;await window.ClassLensAuth.verifyCurrent();
  try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true}}catch{}
  const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.cssText='position:fixed;left:-10000px;top:0';document.body.append(ta);ta.select();
  let copied=false;try{copied=document.execCommand('copy')}catch{}ta.remove();return !!copied;
@@ -5374,7 +5422,7 @@ async function v4Papers(root,studentUid=null,profile=null){
  }
  if(!papers.length)c.append(v4el('p','尚未上传学生试卷。','section-sub'))
 }
-function v4download(f){if(!f?.data||!String(f.data).startsWith('data:')){toast('证明材料不可用');return}const a=document.createElement('a');a.href=f.data;a.download=f.name||'证明材料';a.click()}
+async function v4download(f){if(!f?.data||!String(f.data).startsWith('data:')){toast('证明材料不可用');return}try{await window.ClassLensAuth.verifyCurrent();const a=document.createElement('a');a.href=f.data;a.download=f.name||'证明材料';a.click()}catch(e){toast(e.message)}}
 function v41Pct(n){return n==null||!Number.isFinite(Number(n))?'暂无':Number(n).toFixed(1)+'%'}
 function v41Delta(n){return (n>0?'+':'')+Number(n).toFixed(1)+' 个百分点'}
 function v41Status(status,score){return status==='PRESENT'?(score==null?'—':String(score)+' 分'):({ABSENT:'缺考',EXEMPT:'免考',NO_SUBMIT:'未交卷'}[status]||'未记录')}
@@ -5441,7 +5489,7 @@ function v45Grade(v,full){const t=String(v??'').trim();if(!t||t==='—'||t==='�
 function v45GradeText(x){return x.status==='PRESENT'?String(x.score):({ABSENT:'缺考',EXEMPT:'免考',NO_SUBMIT:'未交卷'}[x.status]||'未录入')}
 async function v45DownloadPaper(f){
  const blob=await window.v45PaperDB.get(f.id);if(!blob){toast('该试卷文件不可用，请联系管理员或重新上传');return}
- const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=f.name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1500)
+ await window.ClassLensAuth.verifyCurrent();const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=f.name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},1500)
 }
 async function v45RenderPaperItems(container,examId){
  const res=await api('/api/v45/papers?examId='+encodeURIComponent(examId)+'&className='+encodeURIComponent(state.activeClass));const arr=res.papers||[];
@@ -5485,7 +5533,7 @@ async function v45OpenWizard(examId=null,initialStep=0){
   body.append(v4el('h3','录入成绩','section-title'),v4el('p','可以直接填分数，或上传与当前名单匹配的 CSV / XLSX。留空表示未录入；缺考、免考、未交卷请填写对应文字；0 分是有效分数。','section-sub'));
   const toolbar=v4el('div',undefined,'v43-modebar'),stats=v4el('p',undefined,'v45-note'),notice=v4el('p',importNotice,'v42-note');notice.hidden=!importNotice;
   const sr=input(search,'按姓名、学号或班级搜索');sr.setAttribute('aria-label','成绩录入搜索');const tableWrap=v4el('div',undefined,'v45-grade-table table-wrap');
-  const template=v4btn('下载录入模板 CSV',()=>{const rows=[['学号','姓名','班级',...activeSubs().map(s=>s.name+'('+s.full+')')],...allRows().map(r=>[r.no,r.name,r.className,...activeSubs().map(()=>'' )])];const url=URL.createObjectURL(new Blob([window.v45CsvEncode(rows)],{type:'text/csv;charset=utf-8'})),a=v4el('a');a.href=url;a.download='班镜_'+title.replace(/[<>:"/\\|?*]/g,'_')+'_录入模板.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'btn btn-ghost btn-sm');
+  const template=v4btn('下载录入模板 CSV',async()=>{await window.ClassLensAuth.verifyCurrent();if(!d.isConnected||!d.open)return;const rows=[['学号','姓名','班级',...activeSubs().map(s=>s.name+'('+s.full+')')],...allRows().map(r=>[r.no,r.name,r.className,...activeSubs().map(()=>'' )])];const url=URL.createObjectURL(new Blob([window.v45CsvEncode(rows,true)],{type:'text/csv;charset=utf-8'})),a=v4el('a');a.href=url;a.download='班镜_'+title.replace(/[<>:"/\\|?*]/g,'_')+'_录入模板.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)},'btn btn-ghost btn-sm');
   async function importScores(){
    const [f]=await window.v42PickFiles({title:'上传本次成绩表',context:'支持 CSV 或 XLSX，含学号、姓名、班级及学科分数；先核对，再保存考试。',accept:'.csv,.xlsx',maxSize:20*1024*1024});if(!f)return;try{
     const sheets=await window.v45Spreadsheet(f),sheet=await window.v45SheetChoice(sheets);if(!sheet)return;
@@ -5609,9 +5657,9 @@ async function v51Corrections(root,{preview=false}={}){
  if(preview){examFilter.value=state.activeExamId||'ALL';cls.value=state.activeClass||'ALL';bar.append(v4btn('打开完整审批中心',()=>navigate('score-approvals'),'btn btn-primary btn-sm'));}
  for(const f of [status,examFilter,cls])f.onchange=draw;q.oninput=draw;draw();root.append(bar);
  if(!preview){
-  const history=v4card('正式成绩变更记录','直接改分和实际生效审批由服务端留痕。仅显示当前账号有权查看的记录。');
+  const history=v4card('正式成绩变更记录','直接改分和审批由服务端留痕。导入历史·来源未核验不可视为本机已核实的改分或审批凭据。仅显示授权范围内记录。');
   try{const h=await api('/api/v4/score-history'),records=h.items||h.records||h.history||[];
-  if(records.length)history.append(v43MakeTable(['时间','考试 / 学生 / 学科','原成绩','新成绩','变更方式','操作人','原因 / 意见'],records.map(x=>[time(x.createdAt||x.changedAt||x.time||x.created_at),[x.examTitle||x.examId,x.studentName||x.studentUid,x.subject].filter(Boolean).join(' · '),v41Status(x.oldStatus||x.before?.status,x.oldScore??x.before?.score),v41Status(x.status||x.newStatus||x.after?.status,x.score??x.newScore??x.after?.score),({DIRECT:'直接修改',APPROVED:'审批通过',APPROVAL:'审批通过',SCORE_DIRECT_UPDATE:'直接修改',SCORE_CORRECTION_APPROVED:'审批通过',SCORE_CORRECTION_REJECTED:'审批驳回'}[x.kind||x.action||x.type]||x.kind||x.action||x.type||'成绩修改'),x.operatorName||x.userName||x.reviewerName||x.actorName||x.operator||'—',[x.reason,x.reviewOpinion||x.opinion].filter(Boolean).join(' · ')||'—'])));
+  if(records.length)history.append(v43MakeTable(['时间','考试 / 学生 / 学科','原成绩','新成绩','变更方式','操作人','原因 / 意见','来源'],records.map(x=>[time(x.createdAt||x.changedAt||x.time||x.created_at),[x.examTitle||x.examId,x.studentName||x.studentUid,x.subject].filter(Boolean).join(' · '),v41Status(x.oldStatus||x.before?.status,x.oldScore??x.before?.score),v41Status(x.status||x.newStatus||x.after?.status,x.score??x.newScore??x.after?.score),({DIRECT:'直接修改',APPROVED:'审批通过',APPROVAL:'审批通过',SCORE_DIRECT_UPDATE:'直接修改',SCORE_CORRECTION_APPROVED:'审批通过',SCORE_CORRECTION_REJECTED:'审批驳回'}[x.kind||x.action||x.type]||x.kind||x.action||x.type||'成绩修改'),x.operatorName||x.userName||x.reviewerName||x.actorName||x.operator||'—',[x.reason,x.reviewOpinion||x.opinion].filter(Boolean).join(' · ')||'—',x.restored_unverified===true?'导入历史·来源未核验':'本机记录'])));
   else history.append(v4el('p','暂无变更记录。','section-sub'));}catch(e){history.append(v4el('p','加载失败：'+e.message,'section-sub'))}root.append(history)
  }
 }
@@ -5708,7 +5756,7 @@ function v43ReportHtml(payload){
  return '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+h(payload.title)+'</title><style>'+css+'</style></head><body><main class="page"><header><div class="sub">班镜 ClassLens · 成绩分析报告</div><h1>'+h(payload.title)+'</h1><p>'+h(payload.subtitle)+'</p><p class="sub">生成时间 '+h(payload.created)+' · '+(payload.detailMode==='none'?'班级汇总（不含学生姓名）':'含校内学生明细')+'</p><button class="print" onclick="window.print()">打印 / 保存为 PDF</button></header>'+payload.sections.map(sec=>'<section><h2>'+h(sec.title)+'</h2>'+chart(sec)+(sec.id==='report'?sec.rows.map(r=>'<p><b>'+h(r[0])+'：</b>'+h(r[1])+'</p>').join(''):table(sec))+(sec.note?'<p class="sub">'+h(sec.note)+'</p>':'')+'</section>').join('')+'<footer>数据依据：当前所选班级、学科、考试和授权范围。学生明细仅供校内授权教师使用，不应随意传播。</footer></main></body></html>'
 }
 function v43Csv(payload){
- const quote=v=>{let s=String(v??'');if(typeof v!=='number'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ const quote=v=>{let s=String(v??'');if(typeof v!=='number'&&(/^[\s\uFEFF]*[=+@-]/.test(s)||/^[\t\r]/.test(s)))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
  return '\uFEFF'+[[payload.title],[payload.subtitle],[payload.created],...payload.sections.flatMap(sec=>[[''],[sec.title],sec.headers,...sec.rows,...(sec.note?[[sec.note]]:[])])].map(row=>row.map(quote).join(',')).join('\r\n')
 }
 function v43Download(payload,format){
@@ -5754,7 +5802,7 @@ function v43OpenExport(){
  }
  if(data.key!==v43ScopeKey())throw Error('分析范围已变化，请重新打开导出');
  const p=v43Dataset(latest,{...opts,title:title.value,ids:opts.detailMode==='none'?opts.ids:[...opts.ids,'students']});if(!p.sections.length)return;
- const msg=v43Download(p,opts.format);d.close();d.remove();toast(msg)
+ await window.ClassLensAuth.verifyCurrent();if(!d.isConnected||data.key!==v43ScopeKey())throw Error('分析范围已变化，请重新打开导出');const msg=v43Download(p,opts.format);d.close();d.remove();toast(msg)
  }catch(e){toast('导出失败：'+e.message)}finally{save.disabled=false}};
  d.addEventListener('cancel',e=>{e.preventDefault();d.close();d.remove()});
  function label(t,el){const l=v4el('label',undefined,'v41-field');l.append(v4el('span',t),el);return l}
@@ -5804,11 +5852,11 @@ async function v4Class(root){
  const subjectTable=v4card('学科表现一览','展示当前授权学科，点击科目可以切换统计。');const stats=a.subjectStats||[];
  subjectTable.append(v43MakeTable(['学科','实考','得分率','及格率'],stats.map(st=>[v4btn(st.subject,()=>window.app.setFocusSubject(st.subject),'btn btn-ghost btn-sm'+(st.subject===state.focusSubject?' v43-sub-active':'')),st.presentCount,st.presentCount?v41Pct(st.avgRate):'暂无',st.presentCount?v41Pct(st.passRate):'暂无'])));
  boxGroup.append(subjectTable);boxGroup.id='v43-subject';
- if(reportCard){reportCard.id='v43-report';const h=reportCard.querySelector('h2');if(h)h.textContent='学情解读与教学建议';if(data.subject!=='ALL'||!has){const para=v43Rows(data,'none').paragraphs;const nodes=reportCard.querySelectorAll('.inset');para.forEach(([label,value],i)=>{if(nodes[i]){nodes[i].replaceChildren(v4el('strong',label+'：'),document.createTextNode(value))}})}const buttons=v4el('div',undefined,'v43-modebar');buttons.append(v4btn('复制教学建议',async()=>{const text=v43Rows(data,'none').paragraphs.find(x=>x[0]==='教学建议')?.[1]||'';try{await navigator.clipboard.writeText(text);toast('教学建议已复制')}catch{const ta=v4el('textarea');ta.value=text;ta.setAttribute('readonly','');document.body.append(ta);ta.select();const ok=document.execCommand('copy');ta.remove();toast(ok?'教学建议已复制':'浏览器无法自动复制，请手动选择文字')}},'btn btn-ghost btn-sm'),v4btn('导出报告',v43OpenExport,'btn btn-ghost btn-sm'));reportCard.insertBefore(buttons,reportCard.children[1]||null)}
+ if(reportCard){reportCard.id='v43-report';const h=reportCard.querySelector('h2');if(h)h.textContent='学情解读与教学建议';if(data.subject!=='ALL'||!has){const para=v43Rows(data,'none').paragraphs;const nodes=reportCard.querySelectorAll('.inset');para.forEach(([label,value],i)=>{if(nodes[i]){nodes[i].replaceChildren(v4el('strong',label+'：'),document.createTextNode(value))}})}const buttons=v4el('div',undefined,'v43-modebar');buttons.append(v4btn('复制教学建议',async()=>{await window.ClassLensAuth.verifyCurrent();const text=v43Rows(data,'none').paragraphs.find(x=>x[0]==='教学建议')?.[1]||'';try{await navigator.clipboard.writeText(text);toast('教学建议已复制')}catch{const ta=v4el('textarea');ta.value=text;ta.setAttribute('readonly','');document.body.append(ta);ta.select();const ok=document.execCommand('copy');ta.remove();toast(ok?'教学建议已复制':'浏览器无法自动复制，请手动选择文字')}},'btn btn-ghost btn-sm'),v4btn('导出报告',v43OpenExport,'btn btn-ghost btn-sm'));reportCard.insertBefore(buttons,reportCard.children[1]||null)}
  if(heatCard){heatCard.id='v43-students';const hdr=heatCard.firstElementChild,toolbar=v4el('div',undefined,'v43-filterbar'),search=v4el('input',undefined,'input');search.placeholder='搜索学生姓名或班级';search.value=state.v43NameSearch||'';search.setAttribute('aria-label','搜索学生名单');
  const listSel=v4el('select',undefined,'select');listSel.setAttribute('aria-label','学生名单趋势');[['ALL','全部学生'],['UP','较上次进步'],['DOWN','较上次下降']].forEach(([k,v])=>{const o=v4el('option',v);o.value=k;o.selected=k===state.trendFilter;listSel.append(o)});listSel.onchange=()=>window.app.setTrendFilter(listSel.value);
  const scale=v4el('label'),check=v4el('input');check.type='checkbox';check.checked=state.showScaleConversion;check.onchange=()=>window.app.toggleScaleConversion(check.checked);scale.append(check,v4el('span','显示标准分与等级'));
- const counter=v4el('span',undefined,'v42-search-count');toolbar.append(search,scale,counter);
+ const counter=v4el('span',undefined,'v42-search-count');const csv=v4btn('导出可见明细 CSV',exportHeatmapCsv,'btn btn-ghost btn-sm');csv.setAttribute('data-heatmap-export','true');toolbar.append(search,scale,counter,csv);
  const tbody=heatCard.querySelector('tbody'),rows=[...tbody.querySelectorAll('tr')],blank=v4el('p','没有匹配的学生名单','v42-empty');blank.hidden=true;
  function doFilter(){const q=search.value.trim().toLowerCase();state.v43NameSearch=search.value;data.nameSearch=q;let count=0;rows.forEach(r=>{const match=!q||([r.cells[0]?.textContent,r.cells[1]?.textContent].join(' ')).toLowerCase().includes(q);r.hidden=!match;if(match)count++});counter.textContent='显示 '+count+' / '+rows.length+' 人';blank.hidden=count!==0}
  search.oninput=doFilter;const note=v4el('p','搜索仅改变明细显示；班级统计始终使用当前考试、班级和学科的完整实考数据。','section-sub');
@@ -6196,7 +6244,7 @@ async function renderDashboard(root) {
         <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
           <button class="btn btn-primary" onclick="window.app.navigate('scores')">去上传成绩表</button>
           
-          <a class="btn btn-ghost" href="${authHref('/api/import/template')}">下载标准模板 (.csv)</a>
+          <button type="button" class="btn btn-ghost" data-cl-download="${authHref('/api/import/template')}">下载标准模板 (.csv)</button>
         </div>
       </div>
     `;
@@ -6348,7 +6396,7 @@ async function renderScoresView(root) {
             <p class="section-sub">导入前核对名单、分数和考试状态，确认后保存。如需备份或恢复，请进入系统设置。</p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <a class="btn btn-ghost btn-sm" href="${authHref('/api/import/template')}">下载标准模板 (.csv)</a>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref('/api/import/template')}">下载标准模板 (.csv)</button>
             
           </div>
         </div>
@@ -6447,25 +6495,27 @@ async function renderScoresView(root) {
   if (state.importPreview) renderImportPreviewBox();
 }
 
+let importEpoch=0,importSaving=false,importDraftScope='';
+function importScope(){return [state.currentUserId,state.activeRole,state.activeClass].join('|')}
+function invalidateImport(){++importEpoch;state.importPreview=null;state.importFile=null;importDraftScope='';const b=document.getElementById('import-preview-container');if(b)b.replaceChildren()}
 async function handleFileSelect(file, sheetName = null, customMapping = null) {
-  if(!file)return;
-  if(/\.xlsx$/i.test(file.name)){try{const sheets=await window.v45Spreadsheet(file),sheet=await window.v45SheetChoice(sheets);if(!sheet)return;file=new File([window.v45CsvEncode(sheet.rows)],file.name.replace(/\.xlsx$/i,'')+'-'+sheet.name+'.csv',{type:'text/csv'});sheetName=null}catch(e){toast(e.message);return}}
-  if(/\.xls$/i.test(file.name)){toast('旧版 XLS 请先另存为 XLSX 或 CSV。');return}
-  state.importFile = file;
-  try {
-    const fileText=await file.text();
-    state.importPreview=await api('/api/import/preview',{method:'POST',body:{text:fileText,fileName:file.name,sheetName,customMapping}});
-    renderImportPreviewBox();
-    toast(`已解析「${file.name}」（工作表：${state.importPreview.sheetName}，表头第 ${state.importPreview.headerRowIndex} 行）`);
-  } catch (err) {
-    toast(err.message);
-  }
+  if(!file||importSaving)return;
+  invalidateImport();const seq=importEpoch,scope=importScope(),valid=()=>seq===importEpoch&&scope===importScope();
+  try{
+    if(/\.xlsx$/i.test(file.name)){const sheets=await window.v45Spreadsheet(file);if(!valid())return;const sheet=await window.v45SheetChoice(sheets);if(!sheet||!valid())return;file=new File([window.v45CsvEncode(sheet.rows)],file.name.replace(/\.xlsx$/i,'')+'-'+sheet.name+'.csv',{type:'text/csv'});sheetName=null}
+    if(/\.xls$/i.test(file.name))throw Error('旧版 XLS 请先另存为 XLSX 或 CSV。');
+    const fileText=await file.text();if(!valid())return;
+    const preview=await api('/api/import/preview',{method:'POST',body:{text:fileText,fileName:file.name,sheetName,customMapping}});
+    if(!valid())return;
+    state.importFile=file;state.importPreview=preview;importDraftScope=scope;renderImportPreviewBox();
+    toast(`已解析「${file.name}」（工作表：${preview.sheetName}，表头第 ${preview.headerRowIndex} 行）`);
+  }catch(err){if(valid())toast(err.message)}
 }
 
 function renderImportPreviewBox() {
   const box = document.getElementById('import-preview-container');
   const pv = state.importPreview;
-  if (!box || !pv) return;
+  if(!box)return;if(!pv){box.replaceChildren();return}if(importDraftScope!==importScope()){invalidateImport();return}
   const qr = pv.qualityReport;
   const subs = pv.mapping.subjects;
 
@@ -6488,6 +6538,7 @@ function renderImportPreviewBox() {
         </div>
       </div>
 
+      <p class="section-sub">空白表示未录入，不计缺考；明确缺考请填写“缺考”，0 代表真实零分。上方质量报告为首次解析结果，提交时会重新校验。</p>
       <!-- 手动字段映射条 -->
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;font-size:12px;align-items:center;">
         <span style="color:var(--ink-3);">字段映射：</span>
@@ -6512,7 +6563,7 @@ function renderImportPreviewBox() {
                   const c = r.subjectCells[s.subject];
                   const bad = c.status === 'ANOMALY' || c.status === 'INVALID';
                   const v = c.status === 'PRESENT' ? c.score : (c.status === 'EXEMPT' ? '免考' : c.status === 'NO_SUBMIT' ? '未交卷' : c.status === 'ABSENT' ? '缺考' : c.raw);
-                  return `<td class="num"><input class="input tabular" style="width:72px;padding:3px 6px;text-align:right;${bad ? 'border-color:var(--danger);background:var(--danger-soft);' : ''}" value="${esc(v)}" onchange="window.app.updateImportCell(${rIdx},'${jesc(s.subject)}',this.value)"/></td>`;
+                  return `<td class="num"><input class="input tabular" placeholder="未录入" aria-label="${esc(r.realName+' '+s.subject)}" style="width:72px;padding:3px 6px;text-align:right;${bad ? 'border-color:var(--danger);background:var(--danger-soft);' : ''}" value="${esc(v)}" onchange="window.app.updateImportCell(${rIdx},'${jesc(s.subject)}',this.value)"/></td>`;
                 }).join('')}
               </tr>
             `).join('')}
@@ -6536,19 +6587,22 @@ function toggleImportRow(idx, checked) { if (state.importPreview?.rows[idx]) sta
 function updateImportCell(rIdx, subject, rawVal) {
   const cell = state.importPreview?.rows[rIdx]?.subjectCells?.[subject];
   if (!cell) return;
-  const t = String(rawVal || '').trim();
-  if (!t || t === '缺考' || t === '-') { cell.status = 'ABSENT'; cell.score = null; }
-  else if (t === '免考') { cell.status = 'EXEMPT'; cell.score = null; }
-  else if (t === '未交卷') { cell.status = 'NO_SUBMIT'; cell.score = null; }
+  const t=String(rawVal??'').trim();cell.raw=t;
+  if(['','-','/','—','未录入','unrecorded'].includes(t.toLowerCase())){cell.status='UNRECORDED';cell.score=null}
+  else if (['缺考','请假','未考','absent'].includes(t.toLowerCase())) { cell.status = 'ABSENT'; cell.score = null; }
+  else if (['免考','exempt'].includes(t.toLowerCase())) { cell.status = 'EXEMPT'; cell.score = null; }
+  else if (['未交卷','no_submit'].includes(t.toLowerCase())) { cell.status = 'NO_SUBMIT'; cell.score = null; }
   else {
     const n = Number(t);
-    cell.status = Number.isNaN(n) ? 'INVALID' : (n < 0 || n > cell.fullScore ? 'ANOMALY' : 'PRESENT');
-    cell.score = Number.isNaN(n) ? null : n;
+    cell.status = !Number.isFinite(n) ? 'INVALID' : (n < 0 || n > cell.fullScore ? 'ANOMALY' : 'PRESENT');
+    cell.score = !Number.isFinite(n) ? null : n;
   }
 }
 
 async function commitImport() {
-  if (!state.importPreview) return;
+  if(importSaving||!state.importPreview)return;
+  if(importDraftScope!==importScope()){invalidateImport();toast('授权或班级已变化，请重新导入');return}
+  importSaving=true;const buttons=[...document.querySelectorAll('#import-preview-container button')];buttons.forEach(b=>b.disabled=true);
   try {
     const res = await api('/api/import/commit', {
       method: 'POST',
@@ -6563,15 +6617,15 @@ async function commitImport() {
         rows: state.importPreview.rows
       })
     });
-    state.importPreview = null;
+    invalidateImport();
     state.activeExamId = res.importedExams[res.importedExams.length - 1]?.exam_id || state.activeExamId;
     await refreshBootstrap();
     await renderCurrentView();
     toast(`导入成功！共入库 ${res.totalScoreRecords} 条成绩，请在成绩管理中核对`);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast(err.message); } finally {importSaving=false;buttons.forEach(b=>b.disabled=false)}
 }
 
-function cancelImport() { state.importPreview = null; const b = document.getElementById('import-preview-container'); if (b) b.innerHTML = ''; }
+function cancelImport(){if(!importSaving)invalidateImport()}
 async function toggleExamFlag(examId, field, checked) {
   await api(`/api/exams/${encodeURIComponent(examId)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: checked }) });
   await refreshBootstrap();
@@ -6605,10 +6659,21 @@ async function v41CorrectionDialog({name,subject,curVal,fullScore,examTitle,dire
 
 
 async function editCellScore(examId, studentUid, name, subject, curVal, fullScore) {
- const examTitle=state.bootstrap.exams.find(e=>e.exam_id===examId)?.title||'当前考试';
- const direct=v51Manager();const value=await v41CorrectionDialog({name,subject,curVal,fullScore,examTitle,direct});
- if(!value)return;
- try{await api(direct?'/api/scores':'/api/v4/corrections',{method:direct?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({examId,studentUid,subject,...value})});await refreshBootstrap();await renderCurrentView();toast(direct?'成绩已修改并保存变更记录':'已提交修正申请，原成绩保留');}catch(e){toast(e.message)}
+  const scope=[state.currentUserId,state.activeRole,state.activeClass].join('|');
+  try{
+    const ctx=await api('/api/v45/intake/context?examId='+encodeURIComponent(examId));
+    if(scope!==[state.currentUserId,state.activeRole,state.activeClass].join('|'))return;
+    const rec=ctx.scores.find(x=>x.uid===studentUid&&x.subject===subject);
+    const actualName=ctx.roster.find(x=>x.uid===studentUid)?.name;
+    const actualFull=ctx.subjects.find(x=>x.name===subject)?.full;
+    if(!ctx.canWrite||!rec||!actualName||!Number.isFinite(Number(actualFull)))throw Error('成绩已变化或不在当前授权范围，请刷新后核对');
+    const current=rec.status==='PRESENT'?String(rec.score):({ABSENT:'缺考',EXEMPT:'免考',NO_SUBMIT:'未交卷'}[rec.status]||'未录入');
+    const direct=v51Manager(),value=await v41CorrectionDialog({name:actualName,subject,curVal:current,fullScore:Number(actualFull),examTitle:ctx.exam?.title||'当前考试',direct});
+    if(!value)return;
+    if(scope!==[state.currentUserId,state.activeRole,state.activeClass].join('|'))throw Error('当前授权或班级已变化，请重新打开成绩');
+    await api(direct?'/api/scores':'/api/v4/corrections',{method:direct?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({examId,studentUid,subject,oldScore:rec.score,oldStatus:rec.status,oldRevision:rec.revision??null,...value})});
+    await refreshBootstrap();await renderCurrentView();toast(direct?'成绩已修改并保存变更记录':'已提交修正申请，原成绩保留');
+  }catch(e){if(e.status===409){toast('当前成绩已被修改，本次操作未保存。请核对刷新后的成绩再提交。');await refreshBootstrap();await renderCurrentView()}else toast(e.message)}
 }
 
 async function deleteExam(examId, title) {
@@ -6650,7 +6715,7 @@ async function renderClassAnalysisView(root) {
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-ghost btn-sm" onclick="window.app.exportHeatmapCsv()">导出当前表 CSV</button>
-          <a class="btn btn-primary btn-sm" href="${authHref(`/api/reports/export?type=${state.focusSubject === 'ALL' ? 'class_quality' : 'subject_quality'}&examId=${encodeURIComponent(analysis.exam.exam_id)}&className=${encodeURIComponent(state.activeClass)}&subject=${encodeURIComponent(state.focusSubject)}&format=html`)}">打印报告 (.html)</a>
+          <button type="button" class="btn btn-primary btn-sm" data-cl-download="${authHref(`/api/reports/export?type=${state.focusSubject === 'ALL' ? 'class_quality' : 'subject_quality'}&examId=${encodeURIComponent(analysis.exam.exam_id)}&className=${encodeURIComponent(state.activeClass)}&subject=${encodeURIComponent(state.focusSubject)}&format=html`)}">打印报告 (.html)</button>
         </div>
       </div>
 
@@ -6741,7 +6806,7 @@ async function renderClassAnalysisView(root) {
     </div>
   `;
 
-  window.__lastHeatmap = { subjects, rows: filteredHeat, title: analysis.exam.title };
+  window.__lastHeatmap = { subjects, rows: filteredHeat, title: analysis.exam.title,examId:state.activeExamId,className:state.activeClass,subject:state.focusSubject,actorId:state.currentUserId };
   const v48Hist=document.getElementById('ca-hist'),v48Panel=document.getElementById('ca-drill-box');if(v48Panel)v48BucketHint(v48Panel);
   renderHistogram(v48Hist, analysis.distribution, {
     onBucketClick: bucket => {const rows=(bucket.students||[]).map(st=>({uid:st.student_uid,name:st.real_name,className:analysis.heatmap?.find(x=>x.student_uid===st.student_uid)?.class_name||'',score:st.score,rate:st.rate}));v48BucketList(v48Panel,v48Hist,bucket,rows)}
@@ -6756,11 +6821,19 @@ async function renderClassAnalysisView(root) {
 
 }
 
-function exportHeatmapCsv() {
-  const hm = window.__lastHeatmap;
-  if (!hm) return;
-  downloadTableCsv(`${hm.title}_热力图明细.csv`, ['姓名', '班级', '综合得分率(%)', ...hm.subjects], hm.rows.map((r) => [r.real_name, r.class_name, r.compositeRate, ...r.cells.map((c) => (c.status === 'PRESENT' ? c.score : c.status))]));
-  toast('已导出热力图数据 CSV');
+async function exportHeatmapCsv() {
+ const hm=window.__lastHeatmap,key=v43ScopeKey(),query=String(state.v43NameSearch||'').trim().toLowerCase(),actor=window.ClassLensAuth.actorId();
+ if(!hm||!actor||state.view!=='class-analysis'||hm.examId!==state.activeExamId||hm.className!==state.activeClass||hm.subject!==state.focusSubject||hm.actorId!==state.currentUserId)return toast('暂无当前范围内的热力图数据');
+ try{
+  await window.ClassLensAuth.verifyCurrent();
+  const fresh=await api('/api/analysis/class?examId='+encodeURIComponent(hm.examId)+'&subject='+encodeURIComponent(hm.subject)+'&className='+encodeURIComponent(hm.className)+'&trendFilter=ALL');
+  if(fresh.empty||!fresh.overview||fresh.exam.exam_id!==hm.examId)throw Error('考试或授权范围已变化，请重新分析');
+  await window.ClassLensAuth.verifyCurrent();
+  if(actor!==window.ClassLensAuth.actorId()||key!==v43ScopeKey()||state.view!=='class-analysis'||query!==String(state.v43NameSearch||'').trim().toLowerCase())throw Error('分析范围已变化，请重新导出');
+  const subjects=fresh.subjectStats.map(x=>x.subject),rows=fresh.heatmap.filter(r=>state.trendFilter==='UP'?r.deltaPrev>0:state.trendFilter==='DOWN'?r.deltaPrev<0:true).filter(r=>!query||(r.real_name+' '+r.class_name).toLowerCase().includes(query));
+  downloadTableCsv(fresh.exam.title+'_热力图明细.csv',['姓名','班级','综合得分率(%)',...subjects],rows.map(r=>[r.real_name,r.class_name,r.compositeRate,...r.cells.map(c=>c.status==='PRESENT'?c.score:c.status)]));
+  toast('已按当前有效数据导出热力图 CSV');
+ }catch(e){toast('导出失败：'+(e.message||'无法确认登录及数据范围'))}
 }
 
 /* ==================== 4. 学生档案（含阶段目标跟踪 + 干预与沟通记录） ==================== */
@@ -6825,8 +6898,8 @@ async function renderStudentsView(root) {
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-green btn-sm" onclick="window.app.navigate('communications',{commStudentUid:'${jesc(prof.student.student_uid)}'})">写家校沟通</button>
-            <a class="btn btn-ghost btn-sm" href="${authHref(`/api/reports/export?type=student_report&examId=${encodeURIComponent(prof.exam.exam_id)}&studentUid=${encodeURIComponent(prof.student.student_uid)}&format=word`)}">Word 档案 (.docx)</a>
-            <a class="btn btn-primary btn-sm" href="${authHref(`/api/reports/export?type=study_plan&examId=${encodeURIComponent(prof.exam.exam_id)}&studentUid=${encodeURIComponent(prof.student.student_uid)}&format=html`)}">打印建议书 (.html)</a>
+            <button type="button" class="btn btn-ghost btn-sm" data-cl-download="${authHref(`/api/reports/export?type=student_report&examId=${encodeURIComponent(prof.exam.exam_id)}&studentUid=${encodeURIComponent(prof.student.student_uid)}&format=word`)}">Word 档案 (.docx)</button>
+            <button type="button" class="btn btn-primary btn-sm" data-cl-download="${authHref(`/api/reports/export?type=study_plan&examId=${encodeURIComponent(prof.exam.exam_id)}&studentUid=${encodeURIComponent(prof.student.student_uid)}&format=html`)}">打印建议书 (.html)</button>
           </div>
         </div>
 
@@ -6947,6 +7020,7 @@ const { renderClassAffairsView, renderScheduleView, renderTeachingView, renderUn
     initFluidUi();if(prefLoadError)toast('当前账号偏好读取失败，已使用临时默认外观，偏好保存需重新登录：'+prefLoadError);
     await refreshBootstrap();
     await renderCurrentView();
+    document.body.classList.add('cl-workspace-ready');
   }catch(e){window.ClassLensAuth.fail(e.message);}
 
 })();
@@ -7061,7 +7135,7 @@ window.v42PickFiles=(opts={})=>new Promise(resolve=>{
 });
 window.v42ReadFile=f=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({name:f.name,size:f.size,type:f.type,data:String(r.result)});r.onerror=()=>reject(new Error('文件读取失败，请重试'));r.readAsDataURL(f)});
 window.v42PickProof=async(title,context)=>{const [f]=await window.v42PickFiles({title,context,accept:'.pdf,.png,.jpg,.jpeg,.doc,.docx,.txt,.csv,.xlsx',maxSize:350*1024});return f?window.v42ReadFile(f):null};
-window.v42DownloadProof=f=>{if(!f?.data||!String(f.data).startsWith('data:'))return;const a=document.createElement('a');a.href=f.data;a.download=f.name||'证明材料';a.click()};
+window.v42DownloadProof=async f=>{if(!f?.data||!String(f.data).startsWith('data:'))return;try{await window.ClassLensAuth.verifyCurrent();const a=document.createElement('a');a.href=f.data;a.download=f.name||'证明材料';a.click()}catch(e){toast(e.message)}};
 window.v42FilterRows=(kind,q)=>{const kw=String(q||'').trim().toLowerCase(),els=[...document.querySelectorAll('[data-v42-'+kind+']')];let count=0;for(const el of els){const v=el.getAttribute('data-v42-'+kind)||'';el.hidden=!!kw&&!v.toLowerCase().includes(kw);if(!el.hidden)count++}const status=document.querySelector('[data-v42-count="'+kind+'"]');if(status)status.textContent='显示 '+count+' / '+els.length+' 项';const empty=document.querySelector('[data-v42-empty="'+kind+'"]');if(empty)empty.hidden=count>0;return count}
 
 
@@ -7139,7 +7213,7 @@ window.v45Spreadsheet=async file=>{
  }
  if(!output.length)throw new Error('未找到可读取的工作表');return output
 };
-window.v45CsvEncode=rows=>'\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');
+window.v45CsvEncode=(rows,spreadsheetSafe=false)=>'\uFEFF'+rows.map(r=>r.map(v=>{let t=String(v??'');if(spreadsheetSafe&&typeof v!=='number'&&/^[\s\uFEFF]*[=+@-]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'}).join(',')).join('\r\n');
 window.v45SheetChoice=async sheets=>{
  if(sheets.length===1)return sheets[0];
  return new Promise(resolve=>{const d=document.createElement('dialog');d.className='v41-correction v42-glass-dialog';d.setAttribute('aria-label','选择成绩工作表');const h=document.createElement('h2');h.textContent='选择成绩工作表';const sel=document.createElement('select');sel.className='select';sheets.forEach((x,i)=>{const o=document.createElement('option');o.value=i;o.textContent=x.name+' · '+x.rows.length+' 行';sel.append(o)});const foot=document.createElement('div');foot.className='v41-foot';const cancel=document.createElement('button'),ok=document.createElement('button');cancel.className='btn btn-ghost';cancel.textContent='取消';ok.className='btn btn-primary';ok.textContent='读取选中工作表';foot.append(cancel,ok);d.append(h,sel,foot);function done(v){d.close();d.remove();resolve(v)}cancel.onclick=()=>done(null);ok.onclick=()=>done(sheets[Number(sel.value)]);d.oncancel=e=>{e.preventDefault();done(null)};document.body.append(d);d.showModal()})

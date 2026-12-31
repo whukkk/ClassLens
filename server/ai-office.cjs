@@ -58,13 +58,27 @@ function xmlText(v){
   return String.fromCodePoint(cp);
  });
 }
-function elements(xml,name){
- const re=new RegExp('<((?:[A-Za-z_][\\w.-]*:)?'+name+')(?=[\\s>])([^>]*?)(?<!/)>(([\\s\\S]*?))<\\/\\1\\s*>','g');
- return Array.from(xml.matchAll(re),m=>({attrs:m[2],content:m[3]}));
+// The input has passed cleanWorkbookXml. Query only direct children, not
+// same-named descendants such as extension metadata or phonetic annotations.
+function directElements(xml,name){
+ const result=[];let depth=0,open=null;
+ const tags=/<(\/?)([A-Za-z_][\w:.-]*)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*?)>/g;
+ for(const m of xml.matchAll(tags)){
+  const [,closing,qualified,rawAttrs]=m,local=qualified.split(':').at(-1),selfClosing=m[0].endsWith('/>');
+  if(closing){if(--depth===0){if(open?.local===name)result.push({attrs:open.attrs,content:xml.slice(open.start,m.index)});open=null;}continue;}
+  if(depth===0){
+   const item={local,attrs:selfClosing?rawAttrs.slice(0,-1):rawAttrs,start:m.index+m[0].length};
+   if(selfClosing){if(local===name)result.push({attrs:item.attrs,content:''});}
+   else open=item;
+  }
+  if(!selfClosing)depth++;
+ }
+ return result;
 }
-function tags(xml,name){
- const re=new RegExp('<(?:[A-Za-z_][\\w.-]*:)?'+name+'(?=[\\s/>])([^>]*?)/?>','g');
- return Array.from(xml.matchAll(re),m=>attrs(m[1]));
+function oneChild(xml,name,required=false){
+ const found=directElements(xml,name);
+ if(found.length>1||required&&!found.length)reject('XLSX XML 缺少或重复必要节点：'+name);
+ return found[0]?.content||'';
 }
 function attrs(value){
  const out={};for(const m of value.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)){
@@ -72,55 +86,110 @@ function attrs(value){
   out[key]=xmlText(m[2]??m[3]??'');
  }return out;
 }
-function texts(xml){return elements(xml,'t').map(e=>xmlText(e.content)).join('');}
-function singleValue(xml){const e=elements(xml,'v')[0];return e?xmlText(e.content):'';}
+function richText(xml){const direct=directElements(xml,'t'),runs=directElements(xml,'r');if(direct.length&&runs.length)reject('XLSX 字符串结构无效。');return direct.length?xmlText(oneChild(xml,'t')):runs.map(r=>xmlText(oneChild(r.content,'t'))).join('');}
+function singleValue(xml){return xmlText(oneChild(xml,'v'));}
+// Word can nest complete paragraphs (e.g. text boxes) inside a paragraph.
+// Walk tags in document order, instead of ending the outer paragraph at the
+// first closing </w:p>. This also avoids reading fake tags in XML comments.
+function docxLines(xml){
+ const lines=[],stack=[];let paragraphDepth=0,line='';
+ const flush=()=>{if(line.trim())lines.push(line);line='';};
+ const tokens=/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<\/?[A-Za-z_][\w:.-]*(?:[^<>"']|"[^"]*"|'[^']*')*?>|[^<]+|</g;
+ for(const match of xml.matchAll(tokens)){
+  const token=match[0];
+  if(token.startsWith('<!--')||token.startsWith('<?'))continue;
+  if(token.startsWith('<![CDATA[')){if(paragraphDepth&&stack.at(-1)?.local==='t')line+=token.slice(9,-3);continue;}
+  if(token[0]!=='<'){if(paragraphDepth&&stack.at(-1)?.local==='t')line+=xmlText(token);continue;}
+  const tag=/^<(\/?)([A-Za-z_][\w:.-]*)(?=[\s/>])/.exec(token);
+  if(!tag)reject('DOCX 正文 XML 标签无效。');
+  const [,closing,name]=tag,local=name.split(':').at(-1),selfClosing=token.endsWith('/>');
+  if(closing){
+   const previous=stack.pop();if(!previous||previous.name!==name||selfClosing)reject('DOCX 正文 XML 标签不匹配。');
+   if(local==='p'){flush();paragraphDepth--;}
+   continue;
+  }
+  if(local==='p'){flush();if(!selfClosing)paragraphDepth++;}
+  if(paragraphDepth){if(local==='tab')line+='\t';else if(local==='br'||local==='cr')line+='\n';}
+  if(!selfClosing){if(stack.length>=256)reject('DOCX 正文 XML 嵌套过深。');stack.push({name,local});}
+ }
+ if(stack.length||paragraphDepth)reject('DOCX 正文 XML 未正确结束。');
+ flush();return lines;
+}
 function docx(zip){
  const types=zip.read('[Content_Types].xml');
  if(!types.includes('application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'))reject('该文件不是受支持的无宏 DOCX。');
- const paragraphs=elements(zip.read('word/document.xml'),'p');
- const lines=paragraphs.map(p=>texts(p.content.replace(/<(?:[A-Za-z_][\w.-]*:)?tab(?=[\s/>])[^>]*\/?>/g,'<w:t>\t</w:t>').replace(/<(?:[A-Za-z_][\w.-]*:)?(?:br|cr)(?=[\s/>])[^>]*\/?>/g,'<w:t>\n</w:t>'))).filter(x=>x.trim());
+ const lines=docxLines(zip.read('word/document.xml'));
  return {text:lines.join('\n'),summary:'仅提取 DOCX 正文 XML 中的文本和表格文字，可能含格式隐藏文本；不保留图片、布局、页眉页脚、批注，请先预览核对。'};
 }
+// XLSX extraction uses lightweight element queries. Lexically sanitize XML
+// first so comments/processing instructions never appear as real cells and
+// CDATA is ordinary character data, not markup. Validate bounded nesting.
+function cleanWorkbookXml(xml){
+ const pieces=[],stack=[];let roots=0;
+ const tokens=/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<\/?[A-Za-z_][\w:.-]*(?:[^<>"']|"[^"]*"|'[^']*')*?>|[^<]+|</g;
+ for(const match of xml.matchAll(tokens)){
+  const token=match[0];
+  if(token.startsWith('<!--')||token.startsWith('<?'))continue;
+  if(token.startsWith('<![CDATA[')){
+   if(!stack.length)reject('XLSX XML 文本位置无效。');
+   pieces.push(token.slice(9,-3).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]));continue;
+  }
+  if(token[0]!=='<'){if(!stack.length&&token.trim())reject('XLSX XML 文本位置无效。');pieces.push(token);continue;}
+  const tag=/^<(\/?)([A-Za-z_][\w:.-]*)(?=[\s/>])/.exec(token);
+  if(!tag||token.slice(1).includes('<'))reject('XLSX XML 标签无效。');
+  const [,closing,name]=tag,selfClosing=token.endsWith('/>');
+  if(closing){if(selfClosing||stack.pop()!==name)reject('XLSX XML 标签不匹配。');}
+  else{
+   if(!stack.length&&++roots!==1)reject('XLSX XML 根节点无效。');
+   if(!selfClosing){if(stack.length>=256)reject('XLSX XML 嵌套过深。');stack.push(name);}
+  }
+  pieces.push(token);
+ }
+ if(stack.length||roots!==1)reject('XLSX XML 未正确结束。');
+ return pieces.join('');
+}
 function workbook(zip,strict=false){
- const ct=zip.read('[Content_Types].xml');
+ const read=(name,required=true)=>{const xml=zip.read(name,required);return xml?cleanWorkbookXml(xml):xml;};
+ const ct=read('[Content_Types].xml');
  if(!ct.includes('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'))reject('该文件不是受支持的无宏 XLSX。');
- const book=zip.read('xl/workbook.xml'),rels=zip.read('xl/_rels/workbook.xml.rels'),relation=new Map();
- for(const a of tags(rels,'Relationship')){
+ const book=oneChild(read('xl/workbook.xml'),'workbook',true),rels=oneChild(read('xl/_rels/workbook.xml.rels'),'Relationships',true),relation=new Map();
+ for(const element of directElements(rels,'Relationship')){
+  const a=attrs(element.attrs);
   if(a.Id&&a.Target&&a.TargetMode!=='External'&&typeof a.Type==='string'&&a.Type.endsWith('/worksheet')){
    if(relation.has(a.Id))reject('XLSX 工作表链接重复。');relation.set(a.Id,a.Target);
   }
  }
- const sheets=tags(book,'sheet'),visible=sheets.filter(s=>!s.state||s.state==='visible');
+ const sheets=directElements(oneChild(book,'sheets',true),'sheet').map(e=>attrs(e.attrs)),visible=sheets.filter(s=>!s.state||s.state==='visible');
  if(!visible.length)reject('XLSX 没有可读取的可见工作表。');
- const shared=zip.read('xl/sharedStrings.xml',false),strings=shared?elements(shared,'si').map(x=>texts(x.content)):[];
+ const shared=read('xl/sharedStrings.xml',false),strings=shared?directElements(oneChild(shared,'sst',true),'si').map(x=>richText(x.content)):[];
  let hiddenSheets=sheets.length-visible.length,formulaCount=0,cellCount=0,hiddenRows=0,hiddenCells=0;
  const lines=[],result=[];
  for(const sheet of visible){
   const relationAttr=Object.keys(sheet).find(k=>k.endsWith(':id'));const id=sheet['r:id']??sheet[relationAttr];
   const target=relation.get(id);if(!target||!(/^(?:\/xl\/)?worksheets\/[A-Za-z0-9_.-]+\.xml$/).test(target))reject('XLSX 工作表路径不受支持或使用了外部链接。');
   const path=target.startsWith('/')?target.slice(1):'xl/'+target;
-  const xml=zip.read(path),sheetName=(sheet.name||'未命名').slice(0,160);
-  const colRanges=tags(xml,'col').filter(x=>['1','true'].includes(x.hidden)).map(x=>[Number(x.min),Number(x.max)]);
+  const xml=oneChild(read(path),'worksheet',true),sheetName=(sheet.name||'未命名').slice(0,160);
+  const colRanges=directElements(oneChild(xml,'cols'),'col').map(e=>attrs(e.attrs)).filter(x=>['1','true'].includes(x.hidden)).map(x=>[Number(x.min),Number(x.max)]);
   const colIndex=ref=>{let n=0;for(const ch of String(ref||'').match(/^[A-Z]{1,3}/)?.[0]||'')n=n*26+ch.charCodeAt(0)-64;return n};
   const rows=[],rowNumbers=[];let previousRow=0;const seen=new Set();
   if(strict&&colRanges.length)reject('成绩 XLSX 含隐藏列，请先取消隐藏并核对后另存为值表。');
   lines.push('【工作表：'+sheetName+'】');
-  for(const row of elements(xml,'row')){
+  for(const row of directElements(oneChild(xml,'sheetData',true),'row')){
    const rowAttrs=attrs(row.attrs),rowNo=Number(rowAttrs.r);
    if(strict&&(!/^\d+$/.test(rowAttrs.r||'')||!Number.isInteger(rowNo)||rowNo<=previousRow||rowNo>10000))reject('XLSX 行坐标无效、重复、乱序或超出 10000 行。');
    if(strict)previousRow=rowNo;
    if(['1','true'].includes(rowAttrs.hidden)){hiddenRows++;if(strict)reject('成绩 XLSX 含隐藏行，请先取消隐藏并核对后另存为值表。');continue;}
    const cells=[],values=[];let previousCol=0;
-   for(const cell of elements(row.content,'c')){
+   for(const cell of directElements(row.content,'c')){
      const a=attrs(cell.attrs);if(++cellCount>25000)reject('XLSX 单元格过多，请拆分后重试。');
      const col=colIndex(a.r),ref=/^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(a.r||'');
      if(strict&&(!ref||Number(ref[2])!==rowNo||col<=previousCol||col>256||seen.has(a.r)))reject('XLSX 单元格坐标无效、重复、乱序或超出 256 列。');
      if(strict){seen.add(a.r);previousCol=col;}
      if(colRanges.some(([lo,hi])=>lo<=col&&col<=hi)){hiddenCells++;continue;}
-     let value='';const formula=/<(?:[A-Za-z_][\w.-]*:)?f(?=[\s/>])/.test(cell.content);
+     let value='';const formula=directElements(cell.content,'f').length>0;
      if(strict&&formula)reject('成绩 XLSX 含公式；请先复制并另存为纯数值，避免导入过期缓存成绩。');
      if(strict&&a.t==='e')reject('成绩 XLSX 含错误单元格，请在表格中更正后重试。');
-     if(a.t==='inlineStr')value=texts(cell.content);
+     if(a.t==='inlineStr')value=richText(oneChild(cell.content,'is'));
      else if(a.t==='s'){
        const raw=singleValue(cell.content),idx=Number(raw);
        if(!/^\d+$/.test(raw)||!Number.isSafeInteger(idx)||idx<0||idx>=strings.length)reject('XLSX 共享字符串索引无效。');

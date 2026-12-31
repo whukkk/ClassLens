@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$NodeExe=(Join-Path $env:ProgramFiles 'nodejs\node.exe'),[string]$SdkDir,[string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -47,8 +47,8 @@ if($SdkDir){$buildArgs.SdkDir=$SdkDir}
 & (Join-Path $root 'desktop\build-installer.ps1') -OutputPath (Join-Path $stage '安装班镜.exe')
 Copy-Tree 'server' @('.cjs','.mjs','.js','.sql')
 Copy-Tree 'public' @('.html','.js','.css','.svg','.png','.jpg','.jpeg','.gif','.webp','.ico','.woff','.woff2','.ttf')
-Copy-Tree 'desktop' @('.cs','.ps1','.ico','.png')
-foreach($name in @('server\server.cjs','server\schema.sql','server\auth.cjs','server\preferences.cjs','server\ai.cjs','server\ai-office.cjs','server\ai-tools.cjs','server\business.cjs','server\business-legacy.cjs','server\business-store.cjs','server\database.cjs','public\index.html','public\business-ui.js','public\ai-ui.js','public\ai-ui.css','public\classlens-glass.css','public\classlens-glass.js','public\grade-glass.css','public\legacy-content-cards.css','ClassLens.exe','安装班镜.exe')){if(!(Test-Path -LiteralPath (Join-Path $stage $name))){throw "Missing required file: $name"}}
+Copy-Tree 'desktop' @('.ico','.png')
+foreach($name in @('server\server.cjs','server\schema.sql','server\auth.cjs','server\preferences.cjs','server\ai.cjs','server\ai-office.cjs','server\ai-tools.cjs','server\business.cjs','server\business-legacy.cjs','server\business-store.cjs','server\database.cjs','server\report-ooxml.cjs','public\index.html','public\business-ui.js','public\ai-ui.js','public\ai-ui.css','public\auth-ui.css','public\auth-campus.svg','public\classlens-glass.css','public\classlens-glass.js','public\grade-glass.css','public\legacy-content-cards.css','ClassLens.exe','安装班镜.exe')){ $required=Join-Path $stage $name;if(!(Test-Path -LiteralPath $required -PathType Leaf) -or (Get-Item -LiteralPath $required).Length -eq 0){throw "Missing or empty required file: $name"}}
 foreach($js in Get-ChildItem -LiteralPath (Join-Path $stage 'server') -File -Recurse|Where-Object {$_.Extension -in '.cjs','.mjs','.js'}){
  & $NodeExe --check $js.FullName
  if($LASTEXITCODE){throw "JavaScript syntax check failed: $($js.Name)"}
@@ -58,14 +58,14 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $stage 'runtime\node.exe
 Copy-Item -LiteralPath $bootstrapper -Destination (Join-Path $stage 'prerequisites\MicrosoftEdgeWebview2Setup.exe')
 foreach($name in @('runtime\node.exe','prerequisites\MicrosoftEdgeWebview2Setup.exe')){ $file=Get-Item -LiteralPath (Join-Path $stage $name);if($file.Length -eq 0){throw "Empty required file: $name"} }
 foreach($name in @('Node-v22.22.0-LICENSE.txt','WebView2-SDK-LICENSE.txt','WebView2-SDK-NOTICE.txt')){Copy-Item -LiteralPath (Join-Path $licenses $name) -Destination (Join-Path $stage 'licenses')}
-foreach($name in @('Build-Windows.ps1','Verify-Package.ps1','Test-Windows.ps1','Test-Install.ps1','Windows-运行说明.txt')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage 'packaging')}
+foreach($name in @('Verify-Package.ps1','Windows-运行说明.txt')){Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage 'packaging')}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Windows-运行说明.txt') -Destination (Join-Path $stage '开始使用.txt')
 # Include approved customer docs only; development QA report and synthetic fixtures remain in source checkout.
 foreach($name in @('用户手册.md','部署与维护说明.md','模型接入与配置说明.md','客户使用手册.md','部署维护说明.md','模型配置说明.md','USER_GUIDE.md','DEPLOYMENT.md','MODEL_CONFIGURATION.md','验收报告.md','功能真实性审计.md','权限体系与升级指南.md','权限升级验收报告.md','界面升级说明.md','后端完善与使用说明.md','新手使用手册.md')){
  $src=Join-Path $root "docs\$name"
  if(Test-Path -LiteralPath $src -PathType Leaf){New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force|Out-Null; Copy-Item -LiteralPath $src -Destination (Join-Path $stage 'docs')}
 }
-@{product='ClassLens';version='0.0.3';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
+@{product='ClassLens';version='0.0.4';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
 $manifest=Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object{
  $rel=$_.FullName.Substring($stage.Length+1).Replace('\','/')
  "$( (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"

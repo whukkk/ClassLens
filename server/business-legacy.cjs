@@ -423,9 +423,10 @@ function v44ActualRule(subject,exam,recordFull){
 function getStudentExamSummary(exam, studentUid, user = null) {
   const store = getAnalyticsStore();
   const allowedSubs = new Set(getScopedSubjects(exam, user));
-  const rows = store.scores.filter(
+  const student=getStudentPii(studentUid),participating=!!student&&(exam.classes||[exam.class_name]).includes(student.class_name);
+  const rows = participating?store.scores.filter(
     (s) => s.exam_id === exam.exam_id && s.student_uid === studentUid && allowedSubs.has(s.subject)
-  );
+  ):[];
   const subjects = {};
   let weightedRateSum = 0;
   let weightSum = 0;
@@ -437,15 +438,17 @@ function getStudentExamSummary(exam, studentUid, user = null) {
   rows.forEach((r) => {
     const rule=v44ActualRule(r.subject,exam,r.full_score);
     const fullScore = rule.fullScore;
-    const weight = Number(rule.weight) || 1.0;
-    if (r.status !== 'PRESENT' || r.score === null) {
-      absentSubjects.push({ subject: r.subject, status: r.status || 'ABSENT' });
-      subjects[r.subject] = { subject: r.subject, status: r.status || 'ABSENT', score: null, fullScore, rate: null };
+    const weight = Number(rule.weight)>0?Number(rule.weight):1.0;
+    const valid=r.status==='PRESENT'&&typeof r.score==='number'&&Number.isFinite(r.score)&&Number.isFinite(fullScore)&&fullScore>0&&r.score>=0&&r.score<=fullScore;
+    if (!valid) {
+      const status=r.status==='PRESENT'?'INVALID':r.status||'ABSENT';
+      absentSubjects.push({ subject: r.subject, status });
+      subjects[r.subject] = { subject: r.subject, status, score: null, fullScore, rate: null };
     } else {
       const rate = round1((r.score / fullScore) * 100);
       totalScore += r.score;
       totalFull += fullScore;
-      weightedRateSum += rate * weight;
+      weightedRateSum += (r.score/fullScore*100) * weight;
       weightSum += weight;
       presentSubjects++;
       subjects[r.subject] = {
@@ -462,6 +465,7 @@ function getStudentExamSummary(exam, studentUid, user = null) {
     }
   });
 
+  if(participating)for(const subject of allowedSubs)if(!Object.hasOwn(subjects,subject)){absentSubjects.push({subject,status:'MISSING'});subjects[subject]={subject,status:'MISSING',score:null,fullScore:Number(exam.subjects[subject]),rate:null}}
   const compositeRate = weightSum > 0 ? round1(weightedRateSum / weightSum) : null;
   return {
     exam_id: exam.exam_id,
@@ -501,16 +505,17 @@ function validQuestionRows(examId,{user=null,className='ALL',subject='ALL',stude
 function getSubjectStats(examId, subject, { user = null, className = 'ALL' } = {}) {
   const store = getAnalyticsStore();
   const exam = store.exams.find((e) => e.exam_id === examId);
-  if (!exam) return null;
+  if (!exam||!Object.hasOwn(exam.subjects||{},subject)) return null;
   if (user && !canAccessSubject(user, subject)) return null;
 
-  const allowedUids = new Set(getScopedStudents(user, className).map((s) => s.student_uid));
+  const participating=new Set(exam.classes||[exam.class_name]);
+  const allowedUids = new Set(getScopedStudents(user, className).filter(s=>participating.has(s.class_name)).map((s) => s.student_uid));
   const rows = store.scores.filter(
     (s) => s.exam_id === examId && s.subject === subject && allowedUids.has(s.student_uid)
   );
   const rule=v44ActualRule(subject,exam,rows[0]?.full_score||100);
-  const present = rows.filter((r) => r.status === 'PRESENT' && r.score !== null);
-  const absent = rows.filter((r) => r.status !== 'PRESENT' || r.score === null);
+  const present = rows.filter((r) => r.status==='PRESENT'&&typeof r.score==='number'&&Number.isFinite(r.score)&&r.score>=0&&r.score<=rule.fullScore);
+  const presentSet=new Set(present),absent=rows.filter(r=>!presentSet.has(r));
   const values = present.map((r) => Number(r.score));
   const stats = calcStats(values);
   const n = values.length;
@@ -601,14 +606,15 @@ function getSubjectStats(examId, subject, { user = null, className = 'ALL' } = {
   };
 }
 
-function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, className = 'ALL', trendFilter = 'ALL' } = {}) {
+function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, className = 'ALL', trendFilter = 'ALL', termOnly=false } = {}) {
   const store = getAnalyticsStore();
-  const exams = getSortedExams({user});
+  const exams = getSortedExams({user}).filter(e=>(className==='ALL'||(e.classes||[e.class_name]).includes(className))&&(!termOnly||e.include_in_term_summary!==false));
   if (!exams.length) {
     return { empty: true, message: '暂无考试数据，请先在「成绩管理」中导入成绩表。' };
   }
 
-  const targetExam = exams.find((e) => e.exam_id === examId) || exams[exams.length - 1];
+  const targetExam = examId?exams.find(e=>e.exam_id===examId):exams[exams.length-1];
+  if(!targetExam)return {empty:true,message:'所选考试不在当前班级考试范围。'};
   const subjects = getScopedSubjects(targetExam, user);
   const authorizedClasses = listAllClasses(user);
   const resolvedClass = className && className !== 'ALL' ? className : (authorizedClasses.length === 1 ? authorizedClasses[0] : 'ALL');
@@ -623,14 +629,13 @@ function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, cl
   const scopedStudents = getScopedStudents(user,resolvedClass);
   const participating=new Set(targetExam.classes?.length?targetExam.classes:[targetExam.class_name]);
   const eligibleStudentCount=scopedStudents.filter(p=>participating.has(p.class_name)).length;
-  const allTrendExams = getSortedExams({ trendOnly: true,user });
+  const allTrendExams = exams.filter(e=>termOnly||e.include_in_trend!==false);
   const targetIdx = exams.findIndex((e) => e.exam_id === targetExam.exam_id);
-  const prevExam = targetIdx > 0 ? exams[targetIdx - 1] : null;
 
   const studentSummaries = scopedStudents
     .map((p) => {
       const cur = getStudentExamSummary(targetExam, p.student_uid, user);
-      const prev = prevExam ? getStudentExamSummary(prevExam, p.student_uid, user) : null;
+      const prev = exams.slice(0,targetIdx).reverse().map(e=>getStudentExamSummary(e,p.student_uid,user)).find(h=>h.compositeRate!==null)||null;
       const histRates = allTrendExams
         .map((ex) => getStudentExamSummary(ex, p.student_uid, user).compositeRate)
         .filter((r) => r !== null);
@@ -696,7 +701,7 @@ function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, cl
     };
   });
 
-  const sortedByRate = [...subjectStats].sort((a, b) => b.avgRate - a.avgRate);
+  const sortedByRate = subjectStats.filter(s=>s.presentCount>0).sort((a, b) => b.avgRate - a.avgRate);
   const strongestSubjects = sortedByRate.slice(0, 2);
   const weakestSubjects = [...sortedByRate].reverse().slice(0, 2);
 
@@ -717,20 +722,22 @@ function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, cl
       title: ex.title,
       exam_date: ex.exam_date,
       exam_type: ex.exam_type || '月考',
-      avgRate: cStats.avg,
+      avgRate: cStats.count?cStats.avg:null,
       hasData:cStats.count>0,presentCount:cStats.count,passRate:cStats.count?round1(exStudRates.filter(x=>x>=60).length/cStats.count*100):null,excellentRate:cStats.count?round1(exStudRates.filter(x=>x>=85).length/cStats.count*100):null,
-      stdDevRate: cStats.stdDev,
+      stdDevRate: cStats.count?cStats.stdDev:null,
       subjects: subMap
     };
   });
 
   const trendIdx = examTrends.findIndex((t) => t.exam_id === targetExam.exam_id);
-  const prevTrend = trendIdx > 0 ? examTrends[trendIdx - 1] : null;
+  const previousTrends=trendIdx>0?examTrends.slice(0,trendIdx).reverse():[];
+  const prevTrend = previousTrends.find(t=>t.hasData)||null;
   const currentTrend = trendIdx >= 0 ? examTrends[trendIdx] : null;
-  const avgRateDelta = prevTrend && currentTrend ? round1(currentTrend.avgRate - prevTrend.avgRate) : null;
-
-  // Class stability across exams
-  const classStabilityStd = examTrends.length >= 2 ? calcStats(examTrends.map((t) => t.avgRate)).stdDev : null;
+  const avgRateDelta = prevTrend && currentTrend?.hasData ? round1(currentTrend.avgRate - prevTrend.avgRate) : null;
+  const prevSubjectTrend=activeSubjectStat?previousTrends.find(t=>t.subjects?.[activeSubjectStat.subject]):null;
+  const validTrends=examTrends.filter(t=>t.hasData);
+  // Missing/absent assessments are not zero-valued observations.
+  const classStabilityStd = validTrends.length >= 2 ? calcStats(validTrends.map((t) => t.avgRate)).stdDev : null;
 
   // Boxplot summary per subject (normalized %)
   const boxPlots = subjectStats.filter(s=>s.presentCount>0).map((s) => ({
@@ -831,8 +838,8 @@ function getClassAnalysis(examId = null, focusSubject = 'ALL', { user = null, cl
           lowRate: activeSubjectStat.lowRate,
           targetAchievedRate: activeSubjectStat.targetAchievedRate,
           avgRateDelta:
-            prevTrend?.subjects?.[activeSubjectStat.subject]
-              ? round1(activeSubjectStat.avgRate - prevTrend.subjects[activeSubjectStat.subject].avgRate)
+            activeSubjectStat.presentCount&&prevSubjectTrend?.subjects?.[activeSubjectStat.subject]
+              ? round1(activeSubjectStat.avgRate - prevSubjectTrend.subjects[activeSubjectStat.subject].avgRate)
               : null
         }
       : {
@@ -1176,14 +1183,14 @@ function listStudentsOverview(examId = null, { user = null, className = 'ALL' } 
 
 function computeAlerts(examId = null, { user = null, className = 'ALL' } = {}) {
   const store = getAnalyticsStore();
-  const exams = getSortedExams({user});
-  if (!exams.length) return { exam: null, thresholds: store.settings.alertThresholds, summary: { total: 0, active: 0, high: 0, medium: 0, positive: 0 }, alerts: [] };
-
-  const targetExam = exams.find((e) => e.exam_id === examId) || exams[exams.length - 1];
-  const targetIdx = exams.findIndex((e) => e.exam_id === targetExam.exam_id);
-  const th = store.settings.alertThresholds;
-  const muted = new Set(th.muteTypes || []);
-  const students = getScopedStudents(user, className);
+  const exams = getSortedExams({user}).filter(e=>className==='ALL'||(e.classes||[e.class_name]).includes(className));
+  const empty=()=>({exam:null,thresholds:store.settings.alertThresholds,summary:{total:0,active:0,high:0,medium:0,positive:0},alerts:[]});
+  if(!exams.length)return empty();
+  const targetExam=examId?exams.find(e=>e.exam_id===examId):exams.at(-1);if(!targetExam)return empty();
+  const targetIdx=exams.findIndex(e=>e.exam_id===targetExam.exam_id),th=store.settings.alertThresholds,muted=new Set(th.muteTypes||[]);
+  const participating=new Set(targetExam.classes||[targetExam.class_name]);
+  const students=getScopedStudents(user,className).filter(st=>participating.has(st.class_name));
+  const scopeId=require('node:crypto').createHash('sha256').update(JSON.stringify([user?.user_id||'system',user?.role_code||'',...(user?.allowed_classes||[]).slice().sort(),null,...(user?.allowed_subjects||[]).slice().sort()])).digest('hex').slice(0,32);
   const expiresAt = new Date(Date.now() + 21 * 86400000).toISOString().slice(0, 10);
 
   const currentRates = students
@@ -1195,8 +1202,11 @@ function computeAlerts(examId = null, { user = null, className = 'ALL' } = {}) {
   const alerts = [];
   const pushAlert = (student, type, typeLabel, severity, triggerRule, timeWindow, evidence, attention, measures) => {
     if (muted.has(type)) return;
-    const key = `${targetExam.exam_id}:${student ? student.student_uid : 'CLASS@'+className}:${type}`;
-    const savedAction = store.alertActions[key] || { status:'ACTIVE',note:'',due_date:'',snooze_until:'' };
+    const legacyKey=`${targetExam.exam_id}:${student ? student.student_uid : 'CLASS@'+className}:${type}`,key=legacyKey+':'+scopeId;
+    // Prior releases had a shared key across subjects and authors. Retain in storage,
+    // but never expose the old ambiguous note/status to a restricted account.
+    const legacy=user?.role_code==='school_admin'&&store.alertActions[legacyKey]?.updated_by===user.user_id?store.alertActions[legacyKey]:null;
+    const savedAction=store.alertActions[key]||legacy||{status:'ACTIVE',note:'',due_date:'',snooze_until:''};
     const todayLocal=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
     const action=savedAction.status==='SNOOZED'&&(!savedAction.snooze_until||savedAction.snooze_until<=todayLocal)?{...savedAction,status:'ACTIVE'}:savedAction;
     alerts.push({
@@ -1303,13 +1313,13 @@ function computeAlerts(examId = null, { user = null, className = 'ALL' } = {}) {
 
     // 4. 接近及格线或阶段目标
     const nearSub = presSubs.find((s) => {
-      const rule = getSubjectRule(s.subject, s.fullScore);
+      const rule=v44ActualRule(s.subject,targetExam,s.fullScore);
       const passRate = (rule.passScore / s.fullScore) * 100;
       const excRate = (rule.excellentScore / s.fullScore) * 100;
       return Math.abs(s.rate - passRate) <= th.nearPassMarginRate || (excRate - s.rate > 0 && excRate - s.rate <= th.nearExcellentMarginRate);
     });
     if (nearSub) {
-      const rule = getSubjectRule(nearSub.subject, nearSub.fullScore);
+      const rule=v44ActualRule(nearSub.subject,targetExam,nearSub.fullScore);
       const nearPass = Math.abs(nearSub.score - rule.passScore) <= Math.ceil(nearSub.fullScore * 0.05);
       pushAlert(
         student, 'near_threshold', nearPass ? '接近及格线' : '接近阶段目标线', 'medium',
@@ -2203,6 +2213,13 @@ function canViewSubjectItem(user, itemSubject) {
 function isHomeroomOrAdmin(user) {
   return ['school_admin', 'homeroom_teacher', 'grade_lead'].includes(user?.role_code);
 }
+// Personal tasks and unpublished drafts are not shared with same-level peers.
+function canViewPersonalItem(user,row){
+  if(user.role_code==='school_admin'||row.created_by===user.user_id)return true;
+  const owner=getAnalyticsStore().users.find(x=>x.user_id===row.created_by);
+  const ranks={grade_lead:3,homeroom_teacher:2,subject_teacher:1,teacher:1};
+  return !!owner&&ranks[user.role_code]>ranks[owner.role_code];
+}
 
 /* ==================== 1. 总工作台汇总 ==================== */
 function getWorkbenchSummary({ user, className = 'ALL', examId = null, today = isoToday() }) {
@@ -2389,7 +2406,7 @@ function createSchedule(payload, user) {
   const rec = {
     schedule_id: makeId('sch'),
     date: payload.date || isoToday(),
-    weekday: payload.weekday || getWeekdayCn(payload.date || isoToday()),
+    weekday: getWeekdayCn(payload.date || isoToday()),
     time_slot: String(payload.time_slot || '09:00-09:45').trim(),
     class_name: cls,
     subject: sub,
@@ -2437,6 +2454,7 @@ function listTodos({ user, className = 'ALL', scope = 'all' }) {
   const weekEnd = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
   let list = (store.todos || [])
     .filter((t) => canViewClassItem(user, t.class_name) && canViewSubjectItem(user, t.subject))
+    .filter((t)=>canViewPersonalItem(user,t))
     .filter((t) => className === 'ALL' || !t.class_name || t.class_name === 'ALL' || t.class_name === className);
 
   if (scope === 'today') list = list.filter((t) => t.status !== 'DONE' && (!t.due_date || t.due_date <= today));
@@ -2586,6 +2604,7 @@ function listLessonPreps({ user, className = 'ALL' }) {
   const store = getAnalyticsStore();
   return (store.lessonPreps || [])
     .filter((p) => canViewClassItem(user, p.class_name) && canViewSubjectItem(user, p.subject))
+    .filter((p)=>p.status!=='DRAFT'||canViewPersonalItem(user,p))
     .filter((p) => className === 'ALL' || p.class_name === className);
 }
 
@@ -3471,12 +3490,14 @@ async function buildReportPayload({
   user = null
 }) {
   const store = getAnalyticsStore();
-  const resolvedExamId = examId || getLatestExamId(),weekly=['class_weekly_public','class_weekly_internal'].includes(type);
+  const relevantExams=getSortedExams({user}).filter(e=>className==='ALL'||(e.classes||[e.class_name]).includes(className));
+  const resolvedExamId = examId || relevantExams.at(-1)?.exam_id || null,weekly=['class_weekly_public','class_weekly_internal'].includes(type);
   if(!REPORT_TYPES.some(x=>x.id===type))throw Error('未知报告类型');
   if (!resolvedExamId&&!weekly) throw new Error('暂无考试数据，请先在「成绩管理」导入成绩表');
   if (user && className !== 'ALL') assertClassAccess(user, className, 'REPORT_PREVIEW');
 
   const analysis = resolvedExamId?getClassAnalysis(resolvedExamId, 'ALL', { user, className }):null;
+  if(analysis?.empty&&!weekly)throw Error('所选考试未覆盖该班级，请重新选择');
   const orgName = schoolName || store.organization?.name || '学校';
   const scopeLabel = (analysis?.selectedClass||className) === 'ALL' ? '授权班级汇总' : (analysis?.selectedClass||className);
   const nowStr = new Date().toLocaleDateString('zh-CN');
@@ -3524,11 +3545,14 @@ async function buildReportPayload({
     };
   } else if (type === 'student_report' || type === 'study_plan') {
     isIndividualReport = true;
-    const uid = studentUid || listAllStudentsPii().find((s) => !user || canAccessClass(user, s.class_name))?.student_uid;
-    if (!uid) throw new Error('暂无授权学生');
-    if (user) assertStudentAccess(user, uid, 'STUDENT_REPORT');
-    targetStudentUid = uid;
-    const prof = getStudentProfile(uid, resolvedExamId, user);
+    const uid=studentUid;
+    if(!uid)throw Error('请明确选择要生成个人报告的学生');
+    if(user)assertStudentAccess(user,uid,'STUDENT_REPORT');
+    const selected=listAllStudentsPii().find(s=>s.student_uid===uid);
+    if(!selected||(className!=='ALL'&&selected.class_name!==className)||!(analysis.exam.classes||[analysis.exam.class_name]).includes(selected.class_name))throw Error('学生不属于所选班级或考试');
+    targetStudentUid=uid;
+    const profileUser=user&&subject&&subject!=='ALL'?{...user,allowed_subjects:[subject]}:user;
+    const prof=getStudentProfile(uid,resolvedExamId,profileUser);
     if (!prof || prof.insufficientData) throw new Error('该学生缺少有效成绩数据');
     const isPlan = type === 'study_plan';
     payload = {
@@ -3639,7 +3663,7 @@ async function buildReportPayload({
       ]
     };
   } else if (type === 'comm_log') {
-    const comms = store.communications.filter((c) => c.exam_id === resolvedExamId && (className==='ALL'||c.class_name===className) && (!user || canAccessClass(user, c.class_name)&&(user.allowed_subjects.includes('*')||user.allowed_subjects.includes(c.subject)&&c.created_by===user.user_id)));
+    const comms = store.communications.filter(c=>c.exam_id===resolvedExamId&&(className==='ALL'||c.class_name===className)&&(!subject||subject==='ALL'||c.subject===subject)&&(!user||canAccessClass(user,c.class_name)&&(user.allowed_subjects.includes('*')||user.allowed_subjects.includes(c.subject))&&(!['subject_teacher','teacher'].includes(user.role_code)||c.created_by===user.user_id)));
     payload = {
       type,
       fileName: `${scopeLabel}_${analysis.exam.title}_家校沟通记录表`,
@@ -3648,10 +3672,10 @@ async function buildReportPayload({
       sections: [
         {
           heading: '家校沟通审核与跟进明细表',
-          paragraphs: comms.length ? ['所有记录均经隐私合规检测，系统不自动发送。'] : ['当前考试暂未生成家校沟通记录。'],
+          paragraphs: comms.length ? ['仅汇总当前授权的沟通记录；未通过隐私核验的正文不会出现在报告中。系统不自动发送。'] : ['当前考试暂未生成家校沟通记录。'],
           table: {
             headers: ['对象', '场景', '风格', '状态', '跟进日期', '生成方式', '沟通正文'],
-            rows: comms.map((c) => [c.student_name, c.scenario_label, c.style_label, c.workflow_status, c.follow_up_date || '—', c.generation_mode === 'EXTERNAL_LLM' ? '外部脱敏模型' : c.generation_mode==='TEACHER_CONFIRMED_TEXT'?'教师确认正文':'历史记录（来源待核实）', c.content])
+            rows: comms.map((c) => [c.student_name, c.scenario_label, c.style_label, c.workflow_status, c.follow_up_date || '—', c.generation_mode === 'EXTERNAL_LLM' ? '外部脱敏模型' : c.generation_mode==='TEACHER_CONFIRMED_TEXT'?'教师确认正文':'历史记录（来源待核实）', c.audit?.passed===true&&auditCommunicationText(c.content,{targetStudentUid:c.student_uid,isParentFacing:true}).passed?c.content:'正文待隐私核验'])
           }
         }
       ]
@@ -3697,7 +3721,9 @@ async function buildReportPayload({
       ]
     };
   } else if (type === 'term_summary') {
-    const exams = getSortedExams().filter((e) => e.include_in_term_summary !== false);
+    const exams = relevantExams.filter(e => e.include_in_term_summary !== false);
+    const termAnalysis=exams.length?getClassAnalysis(exams.at(-1).exam_id,'ALL',{user,className,termOnly:true}):null;
+    const trends=termAnalysis?.examTrends||[], latest=[...trends].reverse().find(t=>t.hasData);
     payload = {
       type,
       fileName: `${scopeLabel}_学期成长总结报告`,
@@ -3708,13 +3734,13 @@ async function buildReportPayload({
           heading: '一、学期历次考试趋势汇总',
           table: {
             headers: ['考试名称', '日期', '考试类型', '全科综合得分率', '分化标准差'],
-            rows: analysis.examTrends.map((t) => [t.title, t.exam_date, t.exam_type, `${t.avgRate}%`, `${t.stdDevRate}%`])
+            rows: trends.map(t=>[t.title,t.exam_date,t.exam_type,t.hasData?t.avgRate+'%':'无有效成绩',t.hasData?t.stdDevRate+'%':'—'])
           }
         },
         {
           heading: '二、本学期回顾与下学期安排',
           paragraphs: [
-            `本学期共追踪 ${analysis.examTrends.length} 次有效考试，最新一次综合得分率为 ${analysis.overview.avgRate}%，优势学科为 ${analysis.strongestSubjects.map((s) => s.subject).join('、')}，下学期重点巩固学科为 ${analysis.weakestSubjects.map((s) => s.subject).join('、')}。`,
+            latest?`本学期共追踪 ${trends.length} 次已纳入考试，其中 ${trends.filter(t=>t.hasData).length} 次有有效成绩。最近一次有效成绩的综合得分率为 ${latest.avgRate}%。`:'当前范围没有纳入学期总结的有效成绩，暂不作成绩趋势判断。',
             '建议在寒假或新学期初聚焦高频失分知识点做衔接微练习，同时保留历次成长档案用于家校正向沟通。'
           ]
         }
@@ -3882,12 +3908,9 @@ const ABSENT_MAP = {
   'exempt': 'EXEMPT',
   '未交卷': 'NO_SUBMIT',
   '未交': 'NO_SUBMIT',
-  'no_submit': 'NO_SUBMIT',
-  '-': 'ABSENT',
-  '/': 'ABSENT',
-  '—': 'ABSENT',
-  '': 'ABSENT'
+  'no_submit': 'NO_SUBMIT'
 };
+const unrecorded=v=>['','-','/','—','未录入','unrecorded'].includes(String(v??'').trim().toLowerCase());
 
 const HEADER_ALIASES = {
   name: ['姓名', '学生姓名', '学生', 'name', 'student_name', '同学'],
@@ -4032,7 +4055,10 @@ function parseScoreFilePreview(csvText, originalName = 'scores.csv', requestedSh
     const subSet = new Map();
     rawRows.forEach((r) => {
       const sub = String(r[mapping.subjectCol] || '').trim();
-      const full = mapping.fullScoreCol ? Number(r[mapping.fullScoreCol]) || getSubjectRule(sub).fullScore : getSubjectRule(sub).fullScore;
+      const rawFull=mapping.fullScoreCol?String(r[mapping.fullScoreCol]??'').trim():'';
+      const full=rawFull?Number(rawFull):getSubjectRule(sub).fullScore;
+      if(!Number.isFinite(full)||full<=0||full>1000)throw Error('纵表学科满分无效');
+      if (sub && subSet.has(sub)&&subSet.get(sub)!==full)throw Error('纵表同学科满分不一致，请核对原表后重新导入');
       if (sub && !subSet.has(sub)) subSet.set(sub, full);
     });
     subSet.forEach((fullScore, subject) => mapping.subjects.push({ header: mapping.scoreCol, subject, fullScore }));
@@ -4113,7 +4139,7 @@ function parseScoreFilePreview(csvText, originalName = 'scores.csv', requestedSh
       const rawVal = isTallFormat
         ? String(raw.__tallScores?.[sub.subject] ?? '').trim()
         : String(raw[sub.header] ?? '').trim();
-      const statusColVal = mapping.absentStatusCol ? String(raw[mapping.absentStatusCol] ?? '').trim().toLowerCase() : '';
+      const statusColVal = !isTallFormat&&mapping.absentStatusCol ? String(raw[mapping.absentStatusCol] ?? '').trim().toLowerCase() : '';
       const lower = rawVal.toLowerCase();
 
       if (ABSENT_MAP[lower] || (statusColVal && ABSENT_MAP[statusColVal])) {
@@ -4121,9 +4147,11 @@ function parseScoreFilePreview(csvText, originalName = 'scores.csv', requestedSh
         const stLabel = stCode === 'EXEMPT' ? '免考' : stCode === 'NO_SUBMIT' ? '未交卷' : '缺考';
         subjectCells[sub.subject] = { status: stCode, score: null, fullScore: sub.fullScore, raw: rawVal || stLabel };
         rowIssues.push({ type: 'absent', subject: sub.subject, message: `${sub.subject}标记为「${stLabel}」（不按0分处理）` });
+      } else if(unrecorded(rawVal)){
+        subjectCells[sub.subject]={status:'UNRECORDED',score:null,fullScore:sub.fullScore,raw:rawVal};
       } else {
         const num = Number(rawVal);
-        if (Number.isNaN(num)) {
+        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(rawVal)||!Number.isFinite(num)) {
           subjectCells[sub.subject] = { status: 'INVALID', score: null, fullScore: sub.fullScore, raw: sanitizeCellText(rawVal).text };
           rowIssues.push({ type: 'invalid', subject: sub.subject, message: `${sub.subject}包含非法字符「${rawVal}」` });
         } else if (num < 0 || num > sub.fullScore) {
@@ -4154,7 +4182,7 @@ function parseScoreFilePreview(csvText, originalName = 'scores.csv', requestedSh
       teacherNote: noteSan.text,
       matchStatus,
       isDuplicate,
-      include: !isDuplicate && !!realName,
+      include: !isDuplicate && !!realName&&Object.values(subjectCells).some(c=>c.status!=='UNRECORDED'),
       subjectCells,
       questionCells,
       issues: rowIssues
@@ -4173,10 +4201,12 @@ function parseScoreFilePreview(csvText, originalName = 'scores.csv', requestedSh
     duplicateRows: issues.filter((i) => i.type === 'duplicate').length,
     anomalyCells: issues.filter((i) => i.type === 'anomaly' || i.type === 'invalid').length,
     absentCells: issues.filter((i) => i.type === 'absent').length,
+    unrecordedCells: rows.reduce((n,r)=>n+Object.values(r.subjectCells).filter(c=>c.status==='UNRECORDED').length,0),
     unmatchedOrNewStudents: newStudentsCount,
     transferredStudents: transferredCount,
     injectionWarnings,
     confirmItems: [
+      rows.some(r=>Object.values(r.subjectCells).some(c=>c.status==='UNRECORDED'))?'空白或未录入单元格不建立成绩记录，不当作缺考或0分':null,
       issues.some((i) => i.type === 'absent') ? '请确认缺考/免考/未交卷状态准确（均不会计为0分）' : null,
       issues.some((i) => i.type === 'duplicate') ? '已默认取消勾选重复行，请核对' : null,
       issues.some((i) => i.type === 'anomaly' || i.type === 'invalid') ? '存在越界或非法成绩单元格，请修正后再点击确认入库' : null,
@@ -4241,7 +4271,7 @@ function commitImportedRows({ fileName = '手工导入', sheetName = 'Sheet1', e
   included.forEach((r) => {
     const title = sanitizeCellText(r.examTitle || examTitle || '新导入考试').text;
     const date = sanitizeCellText(r.examDate || examDate || new Date().toISOString().slice(0, 10)).text;
-    const key = `${title}@@${date}`;
+    const key = JSON.stringify([title,date]);
     if (!groups.has(key)) groups.set(key, { title, date, rows: [] });
     groups.get(key).rows.push(r);
   });
@@ -4284,13 +4314,14 @@ function commitImportedRows({ fileName = '手工导入', sheetName = 'Sheet1', e
       const { record: student, changeType } = upsertStudentPii({
         realName: sanitizeCellText(r.realName).text,
         studentNo: sanitizeCellText(r.studentNo).text,
-        className: sanitizeCellText(r.className || classesInExam[0]).text,
+        className: r.className || classesInExam[0],
         gradeName: sanitizeCellText(r.gradeName || '').text
       });
       if (changeType === 'CREATED') newStudents++;
       if (changeType === 'TRANSFERRED') transferredStudents++;
 
       Object.entries(r.subjectCells || {}).forEach(([sub, cell]) => {
+        if(cell.status==='UNRECORDED')return;
         const full = Number(cell.fullScore) || subjectsObj[sub] || 100;
         const st = ['ABSENT', 'EXEMPT', 'NO_SUBMIT'].includes(cell.status) || cell.score === null || cell.score === ''
           ? (['EXEMPT', 'NO_SUBMIT'].includes(cell.status) ? cell.status : 'ABSENT')
@@ -4404,12 +4435,13 @@ function v45IntakeContext(user,examId=''){
  const subjects=exam?Object.entries(exam.subjects||{}).filter(([s])=>canAccessSubject(user,s)).map(([name,full])=>({name,full})):Object.entries(store.settings.subjectRules||{}).filter(([s])=>canAccessSubject(user,s)).map(([name,r])=>({name,full:r.fullScore}));
  const roster=listAllStudentsPii().filter(s=>classes.includes(s.class_name)).map(s=>({uid:s.student_uid,no:s.student_no,name:s.real_name,className:s.class_name}));
  const uidSet=new Set(roster.map(r=>r.uid)),subSet=new Set(subjects.map(s=>s.name));
- const scores=exam?store.scores.filter(r=>r.exam_id===examId&&uidSet.has(r.student_uid)&&subSet.has(r.subject)).map(r=>({uid:r.student_uid,subject:r.subject,score:r.score,status:r.status})):[];return {exam:exam?scopeExam(exam,user):null,classes,subjects,roster,scores,canWrite:!!user.perms.canImport}
+ const scores=exam?store.scores.filter(r=>r.exam_id===examId&&uidSet.has(r.student_uid)&&subSet.has(r.subject)).map(r=>({uid:r.student_uid,subject:r.subject,score:r.score,status:r.status,revision:r.revision||null})):[];return {exam:exam?scopeExam(exam,user):null,classes,subjects,roster,scores,canWrite:!!user.perms.canImport}
 }
 function v45PaperAccess(user,p){
  return (p.classes||[]).some(c=>canAccessClass(user,c))&&(p.subject==='ALL'||canAccessSubject(user,p.subject))
 }
 function v45SaveIntake(body,user){
+ const numeric=v=>typeof v==='number'&&Number.isFinite(v)||typeof v==='string'&&v.trim()!==''&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())&&Number.isFinite(Number(v));
  if(!user?.perms?.canImport)throw new Error('当前账号没有成绩录入权限');
  const store=getAnalyticsStore(),existing=body.examId?store.exams.find(e=>e.exam_id===body.examId):null;if(body.examId&&!existing)throw new Error('所选考试已删除');
  const allowed=listAllClasses(user),classes=[...new Set(Array.isArray(body.classes)?body.classes:[])];
@@ -4417,7 +4449,7 @@ function v45SaveIntake(body,user){
  const selected=Array.isArray(body.subjects)?body.subjects:[];
  if(!selected.length||selected.length>32)throw new Error('请选择至少一门学科');
  const subjectMap={};const subjectSet=new Set();
- for(const x of selected){const name=String(x.name||'').trim(),full=Number(x.full);if(!name||subjectSet.has(name)||!canAccessSubject(user,name)||!Number.isFinite(full)||full<=0||full>1000)throw new Error('学科名称或满分不正确');if(!existing&&!Object.hasOwn(store.settings.subjectRules||{},name))throw new Error('请先在系统设置添加学科');subjectSet.add(name);subjectMap[name]=full}
+ for(const x of selected){const name=String(x.name||'').trim(),full=Number(x.full);if(!name||subjectSet.has(name)||!canAccessSubject(user,name)||!numeric(x.full)||full<=0||full>1000)throw new Error('学科名称或满分不正确');if(!existing&&!Object.hasOwn(store.settings.subjectRules||{},name))throw new Error('请先在系统设置添加学科');subjectSet.add(name);subjectMap[name]=full}
  let exam=existing;const title=String(body.title||'').trim().slice(0,100),date=String(body.date||''),type=String(body.type||'月考').trim().slice(0,20);
  if(existing){
   const examClasses=existing.classes?.length?existing.classes:[existing.class_name];if(classes.some(c=>!examClasses.includes(c)))throw new Error('补录班级必须属于原考试');for(const name of subjectSet)if(Number(existing.subjects?.[name])!==subjectMap[name])throw new Error('补录不能改变考试学科或满分');
@@ -4437,7 +4469,7 @@ function v45SaveIntake(body,user){
   const uid=String(cell.uid||''),st=byUid.get(uid)||fresh.get(uid),subject=String(cell.subject||''),status=String(cell.status||''),key=uid+'\u0000'+subject;
   if(!st||!classes.includes(st.class_name)||!subjectSet.has(subject)||keys.has(key)||existingKeys.has(key))throw new Error('发现重复、越权或已录入的成绩；修改既有成绩须申请修正');
   if(!['PRESENT','ABSENT','EXEMPT','NO_SUBMIT'].includes(status))throw new Error('未知成绩状态');
-  const score=status==='PRESENT'?Number(cell.score):null;if(status==='PRESENT'&&(cell.score==null||cell.score===''||!Number.isFinite(score)||score<0||score>subjectMap[subject]))throw new Error('成绩超出该科满分，请核对');
+  const score=status==='PRESENT'?Number(cell.score):null;if(status==='PRESENT'&&(!numeric(cell.score)||score<0||score>subjectMap[subject]))throw new Error('成绩超出该科满分，请核对');
   keys.add(key);records.push({exam_id:exam.exam_id,student_uid:uid,subject,score,full_score:subjectMap[subject],status,teacher_note:''})
  }
  const allPapers=store.v45ExamPapers||[],oldPaperIds=new Set(allPapers.map(p=>p.id)),papers=[];

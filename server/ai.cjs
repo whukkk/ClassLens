@@ -40,8 +40,8 @@ async function endpoint(base,allowLocal,policy){
   const host=u.hostname.replace(/^\[|\]$/g,'');
   if(u.username||u.password||u.search||u.hash||!['https:','http:'].includes(u.protocol))fail(400,'INVALID_ENDPOINT','API 地址不得包含凭证、查询参数或片段');
   if(!host||host.length>253||u.pathname.length>1000||/%(?:2f|5c|00)/i.test(u.pathname))fail(400,'INVALID_ENDPOINT','API 地址格式无效');
-  const local=host==='127.0.0.1'||host==='::1';
-  if(local){if(!allowLocal)fail(400,'LOCAL_DISABLED','本地模型需明确开启本地接口选项');const port=Number(u.port||(u.protocol==='https:'?443:80));if(!policy?.admin||port===policy.appPort||!policy.ports.has(port))fail(403,'LOCAL_FORBIDDEN','仅管理员可使用指定本地模型端口。');return {url:u.toString().replace(/\/+$/,''),host,ip:host,family:net.isIP(host),local:true};}
+  const local=host==='127.0.0.1'||host==='::1'||host==='localhost';
+  if(local){if(!allowLocal)fail(400,'LOCAL_DISABLED','本地模型需明确开启本地接口选项');const port=Number(u.port||(u.protocol==='https:'?443:80));if(!policy?.admin||port===policy.appPort||!policy.ports.has(port))fail(403,'LOCAL_FORBIDDEN','仅管理员可使用指定本地模型端口。');const ip=host==='localhost'?'127.0.0.1':host;return {url:u.toString().replace(/\/+$/,''),host,ip,family:net.isIP(ip),local:true};}
   if(u.protocol!=='https:')fail(400,'INVALID_ENDPOINT','远程 API 必须使用 HTTPS');
   if(host.endsWith('.local')||host.endsWith('.internal')||host==='localhost')fail(400,'PRIVATE_ENDPOINT','不允许连接私网或未明确授权的本地地址');
   let ips,timer;
@@ -92,6 +92,16 @@ async function readJson(upstream,max=2*1024*1024){
     chunks.push(b);
   }
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(502,'UPSTREAM_PROTOCOL','模型服务返回的 JSON 格式无效');}
+}
+// SSE permits LF, CRLF and bare CR as line endings. Retain a terminal
+// CR across chunks so a split CRLF becomes exactly one newline.
+function sseLineNormalizer(){
+ let pendingCR=false;
+ return (value,final=false)=>{
+  if(pendingCR){value='\r'+value;pendingCR=false;}
+  if(!final&&value.endsWith('\r')){pendingCR=true;value=value.slice(0,-1);}
+  return value.replace(/\r\n|\r/g,'\n');
+ };
 }
 function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
   if(!db||typeof db.prepare!=='function')throw new TypeError('AI database required');
@@ -152,7 +162,8 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
     }catch{fail(500,'KEY_UNREADABLE','模型凭证无法解密，请重新配置 API Key。');}
   }
   const profileView=p=>({id:p.id,name:p.name,baseUrl:p.base_url,models:JSON.parse(p.models),activeModel:p.active_model,allowLocal:!!p.allow_local,hasApiKey:!!p.secret,responseMode:p.response_mode||'auto',createdAt:p.created_at,updatedAt:p.updated_at});
-  const chatView=c=>({id:c.id,title:c.title,profileId:c.profile_id||'',model:c.model||'',baseUrl:c.base_url||'',createdAt:c.created_at,updatedAt:c.updated_at});
+  const hasProviderOutput=id=>!!db.prepare("SELECT 1 FROM ai_messages WHERE chat_id=? AND role='assistant' AND (status='complete' OR LENGTH(content)>0 OR tool_proposal!='null') LIMIT 1").get(id);
+  const chatView=c=>({id:c.id,title:c.title,profileId:c.profile_id||'',model:c.model||'',baseUrl:c.base_url||'',providerLocked:c.base_url?hasProviderOutput(c.id):!!db.prepare('SELECT 1 FROM ai_messages WHERE chat_id=? LIMIT 1').get(c.id),createdAt:c.created_at,updatedAt:c.updated_at});
   const messageView=m=>({id:m.id,role:m.role,content:m.content,status:m.status,createdAt:m.created_at,attachments:m.attachments?JSON.parse(m.attachments).map(a=>({name:a.name,type:a.type,format:a.format||'',truncated:a.truncated===true})):[],proposal:m.tool_proposal?JSON.parse(m.tool_proposal):null});
   // Attachments are explicitly selected by the user; no local filesystem paths or external URLs are read.
   function validateAttachments(raw){
@@ -240,7 +251,11 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
     if(active.has(akey)||[...active.values()].some(a=>a.owner===owner))fail(409,'BUSY','已有对话正在生成，请先停止或等待完成');
     if(active.size>=6)fail(429,'SERVER_BUSY','当前请求较多，请稍后再试');
     chat=requireChatScope(getChat(owner,chat.id),user,tag);const count=db.prepare('SELECT COUNT(*) AS count FROM ai_messages WHERE chat_id=?').get(chat.id).count;
-    if((chat.base_url&&chat.base_url!==p.base_url)||(!chat.base_url&&count>0))fail(409,'CHAT_PROVIDER_CHANGED','请新建会话后再切换模型服务。');if(count>=1000)fail(409,'CHAT_LIMIT','本会话消息数量已达上限，请新建会话');
+    // A failed, empty first reply does not bind the user to a broken provider.
+    // A completed or partial answer (including superseded replies) keeps the
+    // provider boundary; legacy history without a known provider stays locked.
+    const providerChanged=chat.base_url&&chat.base_url!==p.base_url;
+    if((providerChanged&&hasProviderOutput(chat.id))||(!chat.base_url&&count>0))fail(409,'CHAT_PROVIDER_CHANGED','请新建会话后再切换模型服务。');if(count>=1000)fail(409,'CHAT_LIMIT','本会话消息数量已达上限，请新建会话');
     if(retry){
       lastUser=db.prepare("SELECT * FROM ai_messages WHERE chat_id=? AND role='user' ORDER BY seq DESC LIMIT 1").get(chat.id);
       const lastAssistant=db.prepare("SELECT id,status FROM ai_messages WHERE chat_id=? AND role='assistant' AND status!='superseded' ORDER BY seq DESC LIMIT 1").get(chat.id);
@@ -248,7 +263,9 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
       text=lastUser.content;attachments=JSON.parse(lastUser.attachments||'[]');
     }
     // Bound memory/cost: retain at most 60,000 UTF-16 units and 50 previous turns; history remains persisted.
-    const history=db.prepare("SELECT role,content,attachments,tool_proposal FROM ai_messages WHERE chat_id=? AND status='complete' AND seq<? ORDER BY seq DESC LIMIT 100").all(chat.id,lastUser?lastUser.seq:2147483647);
+    // Include only completed user/assistant turns. Otherwise failed requests
+    // could silently be sent to a different model provider on later turns.
+    const history=db.prepare("SELECT m.role,m.content,m.attachments,m.tool_proposal FROM ai_messages m WHERE m.chat_id=? AND m.status='complete' AND m.seq<? AND (m.role='assistant' OR EXISTS(SELECT 1 FROM ai_messages a WHERE a.chat_id=m.chat_id AND a.role='assistant' AND a.status='complete' AND a.seq>m.seq AND a.seq<COALESCE((SELECT MIN(u.seq) FROM ai_messages u WHERE u.chat_id=m.chat_id AND u.role='user' AND u.seq>m.seq),2147483647))) ORDER BY m.seq DESC LIMIT 100").all(chat.id,lastUser?lastUser.seq:2147483647);
     const weight=(text,a)=>text.length+a.reduce((n,x)=>n+(x.type==='text'?x.text.length:x.data.length),0);
     const messages=[];let remaining=180000-weight(text,attachments),remainingText=60000-text.length-attachments.filter(a=>a.type==='text').reduce((n,a)=>n+a.text.length,0);
     for(const m of history){
@@ -284,23 +301,24 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
       if(useTools){payload.tools=aiTools.definitions;payload.tool_choice='auto';}
       const upstream=await requestUpstream(p,key,'/chat/completions',payload,controller.signal,policy);
       check();const contentType=String(upstream.headers['content-type']||'').toLowerCase();
+      if(p.response_mode==='json'&&contentType.includes('text/event-stream')){upstream.destroy();fail(502,'UPSTREAM_PROTOCOL','\u6a21\u578b\u672a\u6309\u914d\u7f6e\u8fd4\u56de JSON');}
       if(!contentType.includes('text/event-stream')){
         if(p.response_mode==='stream'||!contentType.includes('json')){upstream.destroy();fail(502,'UPSTREAM_PROTOCOL','模型未返回所配置协议的数据。请检查配置中的响应方式。');}
         await emit(res,'mode',{mode:'json'},controller.signal);
         const event=await readJson(upstream,8*1024*1024);check();
-        if(event.error)fail(502,'UPSTREAM_ERROR','模型生成过程中返回错误，请检查服务配置或稍后重试。');
+        if(!event||typeof event!=='object'||Array.isArray(event))fail(502,'UPSTREAM_PROTOCOL','\u6a21\u578b JSON \u54cd\u5e94\u683c\u5f0f\u65e0\u6548');if(event.error)fail(502,'UPSTREAM_ERROR','模型生成过程中返回错误，请检查服务配置或稍后重试。');
         const choice=event.choices?.[0];finishReason=choice?.finish_reason??null;const value=choice?.message?.content;ordinaryCalls=choice?.message?.tool_calls??null;if(Array.isArray(ordinaryCalls)&&ordinaryCalls.length===0)ordinaryCalls=null;
         if(typeof value==='string'){if(value.length>200000)fail(502,'OUTPUT_LIMIT','生成内容超过本次会话长度限制');content=value;}
         if(content.trim())await emit(res,'delta',{text:content},controller.signal);
         done=true;
       }else{
       await emit(res,'mode',{mode:'stream'},controller.signal);
-      const decoder=new TextDecoder('utf-8');let carry='',dataLines=[],total=0;
+      const decoder=new TextDecoder('utf-8'),normalizeLines=sseLineNormalizer();let carry='',dataLines=[],total=0;
       const processEvent=async()=>{
         check();if(!dataLines.length)return;const raw=dataLines.join('\n');dataLines=[];
         if(raw==='[DONE]'){done=true;return;}
         let event;try{event=JSON.parse(raw);}catch{fail(502,'UPSTREAM_PROTOCOL','模型返回无法解析的流式数据');}
-        if(event.error)fail(502,'UPSTREAM_ERROR','模型生成过程中返回错误，请检查服务配置或稍后重试');
+        if(!event||typeof event!=='object'||Array.isArray(event))fail(502,'UPSTREAM_PROTOCOL','\u6a21\u578b JSON \u54cd\u5e94\u683c\u5f0f\u65e0\u6548');if(event.error)fail(502,'UPSTREAM_ERROR','模型生成过程中返回错误，请检查服务配置或稍后重试');
         const choice=event.choices?.[0];
         if(choice?.finish_reason!=null)finishReason=choice.finish_reason;
         const part=choice?.delta?.content;
@@ -319,12 +337,13 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
       };
       for await(const chunk of upstream){
         total+=chunk.length;if(total>8*1024*1024)fail(502,'OUTPUT_LIMIT','模型返回的数据量超过限制');
-        carry+=decoder.decode(chunk,{stream:true});if(carry.length>1024*1024)fail(502,'UPSTREAM_PROTOCOL','模型 SSE 数据帧过大');
+        carry+=normalizeLines(decoder.decode(chunk,{stream:true}));if(carry.length>1024*1024)fail(502,'UPSTREAM_PROTOCOL','模型 SSE 数据帧过大');
         let i;while((i=carry.indexOf('\n'))>=0){let line=carry.slice(0,i);carry=carry.slice(i+1);await processLine(line);if(done)break;}
         if(done){upstream.destroy();break;}
       }
       if(!done){
-        carry+=decoder.decode();if(carry)await processLine(carry);await processEvent();
+        carry+=normalizeLines(decoder.decode(),true);let i;while(!done&&(i=carry.indexOf('\n'))>=0){const line=carry.slice(0,i);carry=carry.slice(i+1);await processLine(line);}
+        if(!done){if(carry)await processLine(carry);await processEvent();}
       }
       }
       check();if(controller.signal.aborted)throw controller.signal.reason;
@@ -411,15 +430,20 @@ function createAI({db,secretKey,log,authorizeRequest,streamTimeoutMs=120000}){
               if(!JSON.parse(p.models).includes(model))fail(400,'INVALID_MODELS','模型不在已配置列表中');
               const response=await requestUpstream(p,key,'/chat/completions',{model,messages:[{role:'user',content:'请仅回复“连接成功”。'}],stream:p.response_mode!=='json'},c.signal,policy);
               check();const responseType=String(response.headers['content-type']||'').toLowerCase();
+              if(p.response_mode==='json'&&responseType.includes('text/event-stream')){response.destroy();fail(502,'UPSTREAM_PROTOCOL','\u6a21\u578b\u672a\u6309\u914d\u7f6e\u8fd4\u56de JSON');}
               if(!responseType.includes('text/event-stream')){
                 if(p.response_mode==='stream'||!responseType.includes('json')){response.destroy();fail(502,'UPSTREAM_PROTOCOL','接口没有返回所配置的响应协议。');}
-                const result=await readJson(response);check();const reply=result?.choices?.[0]?.message?.content;
+                const result=await readJson(response);check();const choice=result?.choices?.[0],reply=choice?.message?.content;
+                if(choice?.finish_reason!=null&&choice.finish_reason!=='stop')fail(502,'OUTPUT_INCOMPLETE','\u6a21\u578b\u672a\u5b8c\u6210\u8fde\u63a5\u6d4b\u8bd5\u56de\u590d');
                 if(result?.error||typeof reply!=='string'||!reply.trim())fail(502,'EMPTY_RESPONSE','连接测试未收到有效文本。');
                 safeJson(res,200,{ok:true,model,mode:'json',message:'普通文本模型接口连接成功。'});return true;
               }
-              let received=false,finished=false,buffer='',size=0;const decoder=new TextDecoder();let lines=[];
-              const readFrame=()=>{if(!lines.length)return;const raw=lines.join('\n');lines=[];if(raw==='[DONE]'){finished=true;return}let event;try{event=JSON.parse(raw)}catch{fail(502,'UPSTREAM_PROTOCOL','连接测试返回无效流式数据')}if(event.error)fail(502,'UPSTREAM_ERROR','模型服务返回错误');const choice=event.choices?.[0];if(typeof choice?.delta?.content==='string'&&choice.delta.content.trim())received=true;if(choice?.finish_reason==='stop')finished=true;};
-              for await(const chunk of response){size+=chunk.length;if(size>1024*1024){response.destroy();fail(502,'UPSTREAM_TOO_LARGE','连接测试响应过大。')}buffer+=decoder.decode(chunk,{stream:true});let i;while((i=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,i).replace(/\r$/,'');buffer=buffer.slice(i+1);if(!line)readFrame();else if(line.startsWith('data:'))lines.push(line.slice(5).replace(/^ /,''));}if(finished){response.destroy();break}}
+              let received=false,finished=false,buffer='',size=0;const decoder=new TextDecoder(),normalizeLines=sseLineNormalizer();let lines=[];
+              const readFrame=()=>{if(!lines.length)return;const raw=lines.join('\n');lines=[];if(raw==='[DONE]'){finished=true;return}let event;try{event=JSON.parse(raw)}catch{fail(502,'UPSTREAM_PROTOCOL','连接测试返回无效流式数据')}if(!event||typeof event!=='object'||Array.isArray(event))fail(502,'UPSTREAM_PROTOCOL','\u6a21\u578b JSON \u54cd\u5e94\u683c\u5f0f\u65e0\u6548');if(event.error)fail(502,'UPSTREAM_ERROR','模型服务返回错误');const choice=event.choices?.[0];if(typeof choice?.delta?.content==='string'&&choice.delta.content.trim())received=true;if(choice?.finish_reason!=null&&choice.finish_reason!=='stop')fail(502,'OUTPUT_INCOMPLETE','\u6a21\u578b\u672a\u5b8c\u6210\u8fde\u63a5\u6d4b\u8bd5\u56de\u590d');if(choice?.finish_reason==='stop')finished=true;};
+              const readLine=line=>{if(!line)readFrame();else if(line.startsWith('data:'))lines.push(line.slice(5).replace(/^ /,''));};
+              const flushLines=()=>{let i;while(!finished&&(i=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,i);buffer=buffer.slice(i+1);readLine(line);}};
+              for await(const chunk of response){size+=chunk.length;if(size>1024*1024){response.destroy();fail(502,'UPSTREAM_TOO_LARGE','连接测试响应过大。')}buffer+=normalizeLines(decoder.decode(chunk,{stream:true}));flushLines();if(finished){response.destroy();break}}
+              if(!finished){buffer+=normalizeLines(decoder.decode(),true);flushLines();if(!finished){if(buffer)readLine(buffer);readFrame();}}
               if(!received||!finished)fail(502,'UPSTREAM_PROTOCOL','模型没有返回完整流式文本，请检查模型和账户。');
               check();safeJson(res,200,{ok:true,model,mode:'stream',message:'流式文本模型接口连接成功。'});
             }

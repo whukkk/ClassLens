@@ -14,7 +14,8 @@ with tempfile.TemporaryDirectory() as td:
   p=Path(td)/('inline-%d.js'%i);p.write_text(block,encoding='utf-8')
   proc=subprocess.run(['node','--check',str(p)],capture_output=True)
   if proc.returncode:raise RuntimeError('inline script %d '%i+proc.stderr.decode('utf-8','replace'))
-assert "'0.0.3'" in (root/'server/server.cjs').read_text(encoding='utf-8-sig')
+version=json.loads((root/'package.json').read_text(encoding='utf-8-sig'))["version"]
+assert ("version:'"+version+"'") in (root/'server/server.cjs').read_text(encoding='utf-8-sig')
 digest={str(p.relative_to(root)).replace('\\','/'):hashlib.sha256(p.read_bytes()).hexdigest() for p in source_files}
 if len(sys.argv)>1:
  snapshot=Path(sys.argv[1])
@@ -24,4 +25,5 @@ if len(sys.argv)>1:
  else:
   snapshot.parent.mkdir(parents=True,exist_ok=True);snapshot.write_text(json.dumps(digest,indent=2),encoding='utf-8')
 print('Checked JavaScript syntax and runtime files',len(digest))
+
 

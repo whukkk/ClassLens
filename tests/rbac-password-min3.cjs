@@ -12,7 +12,7 @@ async function check(method,url,body,cookie,status=200,code){const h={Origin:bas
 const post=(url,body,cookie,status,code)=>check('POST',url,body,cookie,status,code),put=(url,body,cookie,status,code)=>check('PUT',url,body,cookie,status,code),get=(url,cookie,status,code)=>check('GET',url,undefined,cookie,status,code);
 const login=async(username,password,status=200,code)=>{const a=await post('/api/auth/login',{username,password},undefined,status,code);return {id:a.data.user?.user_id,cookie:a.cookie}};
 (async()=>{try{
- await start();assert.equal((await get('/api/health')).data.version,'0.0.3');
+ await start();assert.equal((await get('/api/health')).data.version,'0.0.4');
  for(const short of ['A7','𠮷7'])await post('/api/auth/setup',{...setup,...pw(short)},undefined,400,'INVALID_PASSWORD');
  for(const weak of ['123','321','000','aaa','abc','qwe','password1234','aaaaaaaaaaaa'])await post('/api/auth/setup',{...setup,...pw(weak)},undefined,400,'WEAK_PASSWORD');
  await post('/api/auth/setup',{...setup,...pw('A7!','Q!7')},undefined,400,'PASSWORD_MISMATCH');

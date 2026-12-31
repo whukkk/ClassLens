@@ -1,4 +1,4 @@
-班镜 ClassLens 0.0.3
+班镜 ClassLens 0.0.4
 Windows x64 安装与本地运行包
 
 一、运行条件

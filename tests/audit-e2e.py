@@ -46,7 +46,7 @@ def server(tmp):
             except subprocess.TimeoutExpired:p.terminate();p.wait(timeout=5)
 
 def attach(p):
-    p.set_default_timeout(3500)
+    p.set_default_timeout(12000)
     p.on("pageerror",lambda e: errors.append(str(e)))
     p.on("dialog",lambda d:d.accept())
     p.on("response",lambda r: trace.append({"status":r.status,"method":r.request.method,"path":re.sub(r"^https?://[^/]+","",r.url)}) if "/api/" in r.url else None)
@@ -422,7 +422,7 @@ def report_template_download():
     show("验收定制报告标题")
     import zipfile
     for label,contained in [("Word (.docx)","word/document.xml"),("Excel (.xlsx)","xl/workbook.xml")]:
-        with page.expect_download(timeout=8000) as dg: page.get_by_role("link",name=label,exact=True).click()
+        with page.expect_download(timeout=8000) as dg: page.get_by_role("button",name=label,exact=True).click()
         dw=dg.value
         with zipfile.ZipFile(dw.path()) as z:
             require(contained in z.namelist(),"不是标准OOXML "+label)

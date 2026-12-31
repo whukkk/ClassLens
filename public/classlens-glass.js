@@ -91,10 +91,22 @@
   }
   new MutationObserver(decoratePageTools).observe(document.body,{childList:true});
   decoratePageTools();
-  function noticeOffset(){const bar=document.querySelector('.topbar');if(bar&&document.body.classList.contains('cl-authenticated'))root.style.setProperty('--cl52-notice-offset',Math.ceil(bar.getBoundingClientRect().bottom+8)+'px')}
+  const noticePopover=document.getElementById('notif-popover'),noticeTrigger=document.querySelector('#notif-wrap > button');
+  function fitNotice(){
+    if(!noticePopover||!noticeTrigger)return;
+    const open=noticePopover.classList.contains('open');noticeTrigger.setAttribute('aria-expanded',String(open));noticeTrigger.setAttribute('aria-controls','notif-popover');
+    if(!open)return;
+    const anchor=noticeTrigger.getBoundingClientRect(),width=noticePopover.offsetWidth;
+    if(!width)return;
+    const left=Math.max(12,Math.min(innerWidth-width-12,anchor.right-width));
+    noticePopover.style.right=(anchor.right-left-width)+'px';
+    noticePopover.style.maxHeight=Math.max(90,Math.min(420,innerHeight-anchor.bottom-22))+'px';
+  }
+  if(noticePopover)new MutationObserver(fitNotice).observe(noticePopover,{attributes:true,attributeFilter:['class']});
+  function noticeOffset(){fitNotice();const bar=document.querySelector('.topbar');if(bar&&document.body.classList.contains('cl-authenticated'))root.style.setProperty('--cl52-notice-offset',Math.ceil(bar.getBoundingClientRect().bottom+8)+'px')}
   if(window.ResizeObserver){const observer=new ResizeObserver(noticeOffset);const bar=document.querySelector('.topbar');if(bar)observer.observe(bar)}
   window.addEventListener('resize',()=>{schedule();noticeOffset()},{passive:true});
   new MutationObserver(noticeOffset).observe(document.body,{attributes:true,attributeFilter:['class']});
-  refresh();noticeOffset();
+  refresh();noticeOffset();fitNotice();
 })();
 

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Linq;
@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("ClassLens Setup")]
 [assembly: AssemblyProduct("班镜 ClassLens")]
 [assembly: AssemblyDescription("班镜安装程序")]
-[assembly: AssemblyVersion("0.0.3.0")]
-[assembly: AssemblyFileVersion("0.0.3.0")]
+[assembly: AssemblyVersion("0.0.4.0")]
+[assembly: AssemblyFileVersion("0.0.4.0")]
 
 static class Installer {
-    public const string Version="0.0.3";
+    public const string Version="0.0.4";
     const string Manifest="SHA256SUMS.txt";
     public sealed class Result {
         public string target;
@@ -42,8 +42,18 @@ static class Installer {
         }
         return full;
     }
+    static string RelativePath(string value){
+        string relative=value.Replace('\\','/');
+        foreach(string part in relative.Split('/')){
+            if(String.IsNullOrEmpty(part)||part.EndsWith(".")||part.EndsWith(" ")||
+               part.IndexOfAny(Path.GetInvalidFileNameChars())>=0||
+               Regex.IsMatch(part,@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",RegexOptions.IgnoreCase))
+               throw new IOException("安装包包含无效路径，请重新下载安装包。");
+        }
+        return relative;
+    }
     static string Below(string root,string relative){
-        if(relative.IndexOf(':')>=0||relative.StartsWith("/")||relative.StartsWith("\\")||Regex.IsMatch(relative,@"(^|[/\\])\.\.?([/\\]|$)"))throw new IOException("安装包包含无效路径，请重新下载安装包。");
+        relative=RelativePath(relative);
         string path=LocalPath(Path.Combine(root,relative.Replace('/','\\')));
         if(!path.StartsWith(root.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("安装包文件位置异常。");
         return path;
@@ -58,12 +68,37 @@ static class Installer {
         foreach(string line in File.ReadAllLines(manifest,Encoding.UTF8)){
             var match=Regex.Match(line,@"^([0-9a-fA-F]{64})  (.+)$");
             if(!match.Success)throw new IOException("安装包校验清单无效，请重新下载安装包。");
-            string rel=match.Groups[2].Value.Replace('\\','/');
+            string rel=RelativePath(match.Groups[2].Value);
             if(rel.Equals(Manifest,StringComparison.OrdinalIgnoreCase)||entries.ContainsKey(rel))throw new IOException("安装包校验清单包含重复文件。");
             entries.Add(rel,match.Groups[1].Value.ToLowerInvariant());
         }
-        foreach(string required in new[]{"ClassLens.exe","安装班镜.exe","runtime/node.exe","server/server.cjs","server/schema.sql","public/index.html","desktop/icon.ico","prerequisites/MicrosoftEdgeWebview2Setup.exe","开始使用.txt"})
-            if(!entries.ContainsKey(required))throw new IOException("安装包缺少必要文件，请重新下载并完整解压。");
+        foreach(string required in new[]{"ClassLens.exe","安装班镜.exe","runtime/node.exe","server/server.cjs","server/schema.sql","server/auth.cjs","server/preferences.cjs","server/ai.cjs","server/ai-office.cjs","server/ai-tools.cjs","server/business.cjs","server/business-legacy.cjs","server/business-store.cjs","server/database.cjs","server/report-ooxml.cjs","public/index.html","public/business-ui.js","public/ai-ui.js","public/ai-ui.css","public/classlens-glass.js","public/classlens-glass.css","public/auth-ui.css","public/auth-campus.svg","public/grade-glass.css","public/legacy-content-cards.css","desktop/icon.ico","desktop/icon.png","licenses/Node-v22.22.0-LICENSE.txt","licenses/WebView2-SDK-LICENSE.txt","licenses/WebView2-SDK-NOTICE.txt","prerequisites/MicrosoftEdgeWebview2Setup.exe","packaging/Verify-Package.ps1","package-info.json","开始使用.txt"})
+            {
+                if(!entries.ContainsKey(required))throw new IOException("安装包缺少必要文件，请重新下载并完整解压。");
+                string requiredFile=Below(root,required);
+                if(!File.Exists(requiredFile)||new FileInfo(requiredFile).Length==0)
+                    throw new IOException("安装包必要文件缺失或为空，请重新下载并完整解压。");
+            }
+        // A manifest authenticates the expected inventory, not just selected files.
+        // In particular, do not reuse an installation with an unlisted Node module.
+        var dirs=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(string rel in entries.Keys){
+            string parent=Path.GetDirectoryName(rel.Replace('/','\\'));
+            while(!String.IsNullOrEmpty(parent)){dirs.Add(parent.Replace('\\','/'));parent=Path.GetDirectoryName(parent);}
+        }
+        var pending=new Stack<string>();pending.Push(root);
+        while(pending.Count>0){
+            foreach(string child in Directory.EnumerateFileSystemEntries(pending.Pop())){
+                string actual=LocalPath(child);
+                string rel=RelativePath(actual.Substring(root.TrimEnd('\\').Length+1));
+                if(Directory.Exists(actual)){
+                    if(!dirs.Contains(rel))throw new IOException("安装目录包含未校验文件夹，请使用完整、干净的安装包。");
+                    pending.Push(actual);continue;
+                }
+                if(!rel.Equals(Manifest,StringComparison.OrdinalIgnoreCase)&&!entries.ContainsKey(rel))
+                    throw new IOException("安装目录包含未校验文件，请使用完整、干净的安装包。");
+            }
+        }
         int count=0;
         foreach(var entry in entries){
             string file=Below(root,entry.Key);
@@ -107,20 +142,50 @@ static class Installer {
         dynamic shell=Activator.CreateInstance(shellType);
         try{
             foreach(string name in names){
-                string link=Path.Combine(folder,name);dynamic shortcut=shell.CreateShortcut(link);
+                string link=Path.Combine(folder,name);dynamic shortcut=null;
                 try{
-                    if(File.Exists(link)&&!OwnedShortcut(Convert.ToString(shortcut.TargetPath),baseDir))continue;
+                    // Never read/write an existing linked .lnk or directory. A bad
+                    // primary shortcut must not prevent creation of the safe fallback.
+                    bool exists=true;
+                    try{var attributes=File.GetAttributes(link);if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)continue;}
+                    catch(FileNotFoundException){exists=false;}catch(DirectoryNotFoundException){exists=false;}
+                    shortcut=shell.CreateShortcut(link);
+                    if(exists&&!OwnedShortcut(Convert.ToString(shortcut.TargetPath),baseDir))continue;
                     shortcut.TargetPath=exe;shortcut.WorkingDirectory=Path.GetDirectoryName(exe);
+                    shortcut.Arguments="";shortcut.WindowStyle=1;
                     shortcut.IconLocation=Path.Combine(Path.GetDirectoryName(exe),"desktop","icon.ico")+",0";
                     shortcut.Description="班镜 ClassLens 教师与班主任工作台";shortcut.Save();
                     dynamic verified=shell.CreateShortcut(link);
-                    try{if(!String.Equals(Convert.ToString(verified.TargetPath),exe,StringComparison.OrdinalIgnoreCase))throw new IOException("快捷方式校验失败。");}
+                    try{if(!String.Equals(Convert.ToString(verified.TargetPath),exe,StringComparison.OrdinalIgnoreCase)||
+                           !String.IsNullOrEmpty(Convert.ToString(verified.Arguments)))throw new IOException("快捷方式校验失败。");}
                     finally{if(Marshal.IsComObject(verified))Marshal.FinalReleaseComObject(verified);}
                     return link;
-                }finally{if(Marshal.IsComObject(shortcut))Marshal.FinalReleaseComObject(shortcut);}
+                }catch{}finally{if(shortcut!=null&&Marshal.IsComObject(shortcut))Marshal.FinalReleaseComObject(shortcut);}
             }
             throw new IOException("已有同名快捷方式，未覆盖其他程序的快捷方式。");
         }finally{if(Marshal.IsComObject(shell))Marshal.FinalReleaseComObject(shell);}
+    }
+    static void CleanStaging(string baseDir,string staging){
+        if(!Directory.Exists(staging))return;
+        string checkedPath=LocalPath(staging);
+        if(!String.Equals(Path.GetDirectoryName(checkedPath),baseDir.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase)
+            ||!Regex.IsMatch(Path.GetFileName(checkedPath),@"^正在安装-[a-f0-9]{32}$"))return;
+        // No recursive traversal of a linked/replaced child; fail closed rather
+        // than removing anything outside the temporary installation directory.
+        var pending=new Stack<string>();pending.Push(checkedPath);
+        while(pending.Count>0){
+            foreach(string child in Directory.EnumerateFileSystemEntries(pending.Pop())){
+                LocalPath(child);
+                if(Directory.Exists(child))pending.Push(child);
+            }
+        }
+        Directory.Delete(checkedPath,true);
+    }
+    static bool SameInstallation(string target,string manifestSha){
+        try{if(!Directory.Exists(target))return false;target=LocalPath(target);
+            if(!String.Equals(Sha(Below(target,Manifest)),manifestSha,StringComparison.OrdinalIgnoreCase))return false;
+            Verify(target);return true;
+        }catch{return false;}
     }
     public static Result Install(string source,string baseDir,string desktop,string startMenu,Action<string> status){
         source=LocalPath(source);baseDir=LocalPath(baseDir);
@@ -128,25 +193,41 @@ static class Installer {
         var files=Verify(source,(n,total)=>status("正在检查下载文件 "+n+" / "+total));
         string manifestSha=Sha(Below(source,Manifest));
         Directory.CreateDirectory(baseDir);LocalPath(baseDir);
-        string target=Below(baseDir,"0.0.3-"+manifestSha.Substring(0,12));
-        bool installed=false;
-        if(Directory.Exists(target)){
-            try{if(Sha(Below(target,Manifest))==manifestSha){Verify(target);installed=true;}}catch{}
-            // Never replace or erase an earlier release, even when it is damaged.
-            if(!installed)target=Below(baseDir,"0.0.3-"+manifestSha.Substring(0,12)+"-修复-"+Guid.NewGuid().ToString("N").Substring(0,8));
+        string prefix=Version+"-"+manifestSha.Substring(0,12);
+        string target=Below(baseDir,prefix);
+        bool installed=SameInstallation(target,manifestSha);
+        if(!installed&&(Directory.Exists(target)||File.Exists(target))){
+            // Preserve the damaged original; if a previous safe repair already
+            // exists, reuse it rather than leaving a fresh full copy on every retry.
+            string repairPrefix=prefix+"-修复-";
+            foreach(string prior in Directory.EnumerateDirectories(baseDir,repairPrefix+"*")){
+                string name=Path.GetFileName(prior);
+                if(!Regex.IsMatch(name,"^"+Regex.Escape(repairPrefix)+"[a-f0-9]{8}$",RegexOptions.IgnoreCase))continue;
+                if(SameInstallation(prior,manifestSha)){target=LocalPath(prior);installed=true;break;}
+            }
+            if(!installed)target=Below(baseDir,repairPrefix+Guid.NewGuid().ToString("N").Substring(0,8));
         }
         if(!installed){
             string staging=Below(baseDir,"正在安装-"+Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(staging);
-            int copied=0;
-            foreach(var rel in files.Keys){
-                string to=Below(staging,rel);
-                Directory.CreateDirectory(Path.GetDirectoryName(to));LocalPath(Path.GetDirectoryName(to));
-                File.Copy(Below(source,rel),to,false);status("正在安装文件 "+(++copied)+" / "+files.Count);
+            if(Directory.Exists(staging)||File.Exists(staging))throw new IOException("临时安装目录已存在，请重试。");
+            Directory.CreateDirectory(staging);bool moved=false;
+            try{
+                int copied=0;
+                foreach(var rel in files.Keys){
+                    string to=Below(staging,rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));LocalPath(Path.GetDirectoryName(to));
+                    File.Copy(Below(source,rel),to,false);status("正在安装文件 "+(++copied)+" / "+files.Count);
+                }
+                File.Copy(Below(source,Manifest),Below(staging,Manifest),false);
+                status("正在校验安装结果…");Verify(staging);
+                if(!String.Equals(Sha(Below(staging,Manifest)),manifestSha,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("安装过程中校验清单发生变化。请重新解压发行包后重试。");
+                Directory.Move(staging,target);moved=true;LocalPath(target);
+            }catch{
+                // Never clean a published installation or any unrelated directory.
+                if(!moved)try{CleanStaging(baseDir,staging);}catch{}
+                throw;
             }
-            File.Copy(Below(source,Manifest),Below(staging,Manifest),false);
-            status("正在校验安装结果…");Verify(staging);
-            Directory.Move(staging,target);LocalPath(target);
         }else status("已安装相同版本，正在创建快捷方式…");
         string exe=Below(target,"ClassLens.exe");
         var links=new List<string>();var warnings=new List<string>();
@@ -196,7 +277,7 @@ sealed class SetupForm:Form {
         FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ClientSize=new Size(550,325);
         Font=new Font("Microsoft YaHei UI",10);BackColor=Color.FromArgb(239,246,250);ForeColor=Color.FromArgb(28,65,86);
         try{Icon=new Icon(Path.Combine(source,"desktop","icon.ico"));}catch{}
-        var heading=new Label(){Text="安装班镜 ClassLens 0.0.3",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
+        var heading=new Label(){Text="安装班镜 ClassLens 0.0.4",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
         var details=new Label(){Text="安装程序会校验并复制完整软件，在桌面和开始菜单创建快捷方式。\n无需管理员权限、Node.js 或其他开发工具。\n已有教学数据和旧版本文件不会被覆盖。",AutoSize=false,Location=new Point(26,75),Size=new Size(500,78)};
         var path=new Label(){Text="安装位置："+Installer.DefaultFolder(),AutoSize=false,Location=new Point(26,151),Size=new Size(500,52),ForeColor=Color.FromArgb(67,94,108)};
         message=new Label(){Text="准备就绪，点击安装。",AutoSize=false,Location=new Point(26,207),Size=new Size(500,45)};

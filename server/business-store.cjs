@@ -1,9 +1,53 @@
 'use strict';
-const {randomUUID,createHash}=require('node:crypto');
+const {randomUUID,createHash,randomBytes,createHmac,timingSafeEqual}=require('node:crypto');
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const clone=v=>JSON.parse(JSON.stringify(v));
+const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const finite=v=>typeof v==='number'&&Number.isFinite(v)||typeof v==='string'&&v.trim()!==''&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())&&Number.isFinite(Number(v));
+const numberIn=(v,min,max)=>finite(v)&&Number(v)>=min&&Number(v)<=max;
+const integerIn=(v,min,max)=>numberIn(v,min,max)&&Number.isInteger(Number(v));
+function validateSettingsPatch(body,organization={}){
+ const requireValid=(yes,message)=>{if(!yes)throw Error(message)};
+ if(body.subjectRules!==undefined){
+  requireValid(plain(body.subjectRules),'学科分值配置无效');
+  for(const [sub,v] of Object.entries(body.subjectRules)){
+   requireValid(sub.trim()===sub&&!!sub&&!['ALL','*','__proto__','constructor','prototype'].includes(sub)&&sub.length<=80&&!/[<>\u0000-\u001f\u007f]/.test(sub)&&plain(v),'学科名称或分值配置无效');
+   requireValid(numberIn(v.fullScore,0.0001,1000)&&['passScore','excellentScore','lowScore'].every(k=>numberIn(v[k],0,Number(v.fullScore)))&&Number(v.lowScore)<=Number(v.passScore)&&Number(v.passScore)<=Number(v.excellentScore)&&(v.weight===undefined||numberIn(v.weight,0.0001,1000)),'学科分值、权重或阈值无效（低分线≤及格线≤优秀线≤满分）');
+   requireValid(Object.keys(v).every(k=>['fullScore','passScore','excellentScore','lowScore','weight'].includes(k)),'学科配置包含不支持的字段');
+   for(const k of Object.keys(v))v[k]=Number(v[k]);
+  }
+ }
+ if(body.analysisRules!==undefined){
+  const v=body.analysisRules, flags=['enableScaleConversion','excludeAbsentFromAvg','excludeExemptFromAvg','excludeNoSubmitFromAvg'];
+  requireValid(plain(v)&&Object.keys(v).every(k=>flags.includes(k)||['targetScoreRate','retentionDays'].includes(k)),'分析规则配置无效');
+  if(v.targetScoreRate!==undefined){requireValid(numberIn(v.targetScoreRate,0,100),'分析目标得分率必须为0–100');v.targetScoreRate=Number(v.targetScoreRate)}
+  if(v.retentionDays!==undefined){requireValid(integerIn(v.retentionDays,1,36500),'分析数据保留期限必须为1–36500天的整数');v.retentionDays=Number(v.retentionDays)}
+  for(const k of flags)if(v[k]!==undefined)requireValid(typeof v[k]==='boolean','分析规则开关必须为布尔值');
+ }
+ if(body.alertThresholds!==undefined){
+  const v=body.alertThresholds,rates=['continuousDropRate','singleSubjectDropRate','imbalanceSpreadRate','nearPassMarginRate','nearExcellentMarginRate','quietImproverMinGainRate','instabilityStdRate','kpConcentrationLossRate'];
+  requireValid(plain(v)&&Object.keys(v).every(k=>rates.includes(k)||['muteTypes','continuousDropExams'].includes(k)),'提醒规则无效');
+  for(const [k,x] of Object.entries(v)){if(k==='muteTypes'){requireValid(Array.isArray(x)&&x.length<=100&&x.every(y=>typeof y==='string'&&!!y&&y.length<=100),'提醒类型无效');continue}requireValid(k==='continuousDropExams'?integerIn(x,1,100):numberIn(x,0,100),'提醒阈值无效');v[k]=Number(x)}
+ }
+ if(body.organization!==undefined){
+  const v=body.organization;
+  requireValid(plain(v)&&Object.keys(v).every(k=>['org_id','name','academic_year','semester','retention_days'].includes(k)),'学校配置无效');
+  if(v.org_id!==undefined)requireValid(v.org_id===(organization.org_id||'org_local'),'禁止修改学校标识');
+  if(v.name!==undefined){requireValid(typeof v.name==='string'&&v.name.trim().length>=1&&v.name.trim().length<=150,'学校名称必须为1–150字');v.name=v.name.trim()}
+  for(const k of ['academic_year','semester'])if(v[k]!==undefined)requireValid(typeof v[k]==='string'&&v[k].length<=80,'学年或学期名称无效');
+  if(v.retention_days!==undefined){requireValid(integerIn(v.retention_days,1,36500),'保留期限必须为1–36500天的整数');v.retention_days=Number(v.retention_days)}
+ }
+}
 function createStore(db,DEFAULT_SETTINGS){
  db.exec("CREATE TABLE IF NOT EXISTS business_records(collection TEXT NOT NULL,record_key TEXT NOT NULL,ordinal INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(collection,record_key)); CREATE TABLE IF NOT EXISTS business_meta(name TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS business_files(id TEXT PRIMARY KEY,name TEXT NOT NULL,type TEXT NOT NULL,size INTEGER NOT NULL,owner TEXT NOT NULL,class_name TEXT NOT NULL,subject TEXT NOT NULL,created_at TEXT NOT NULL,content BLOB NOT NULL)");
+ // Authenticate backups produced by this installation; the key is never exported.
+ const keyRow=db.prepare("SELECT value FROM business_meta WHERE name='backup-auth-key'").get();
+ const backupKey=keyRow?Buffer.from(JSON.parse(keyRow.value),'hex'):randomBytes(32);
+ if(!keyRow)db.prepare("INSERT INTO business_meta(name,value) VALUES('backup-auth-key',?)").run(JSON.stringify(backupKey.toString('hex')));
+ const backupKeyId=digest(backupKey).slice(0,32);
+ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+ const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+ const backupMac=payload=>{const {authentication,...body}=payload;return createHmac('sha256',backupKey).update(JSON.stringify(canonical(body))).digest('hex')};
  const arrays=['classes','studentPapers','studentPractices','users','exams','scores','questionScores','v45ExamPapers','v4Corrections','scoreHistory','communications','interventions','stageGoals','templates','reports','dataImports','dataVersions','chatHistory','savedQueries','schedules','todos','notifications','teachingPlans','lessonPreps','assignments','assessments','resources','leaveRequests','classActivities','dutySchedules','teacherCollabs','studentGrowthNotes','auditLogs','reviewRecords','aiActionReceipts'];
  const objects=['alertActions','attendance'];
  function defaults(){return Object.assign({organization:{org_id:'org_local',name:'',academic_year:'',semester:'',retention_days:365},settings:clone(DEFAULT_SETTINGS)},Object.fromEntries(arrays.map(k=>[k,[]])),Object.fromEntries(objects.map(k=>[k,{}])))}
@@ -23,22 +67,33 @@ function createStore(db,DEFAULT_SETTINGS){
  }
  const stmtInsert=db.prepare('INSERT INTO business_records(collection,record_key,ordinal,payload) VALUES(?,?,?,?) ON CONFLICT(collection,record_key) DO UPDATE SET ordinal=excluded.ordinal,payload=excluded.payload WHERE ordinal<>excluded.ordinal OR payload<>excluded.payload');
  const stmtMeta=db.prepare('INSERT INTO business_meta(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value');
- function write(){
+ // Compare collections against the transaction's rollback snapshot. Unchanged grade/student
+ // collections never issue SQLite row writes for small requests such as adding a todo.
+ function write(previous){
+  const records=[['students',state.pii.students,previous?.pii.students],['snapshots',state.snapshots,previous?.snapshots],...arrays.map(k=>[k,state.analytics[k]||[],previous?.analytics[k]]),...objects.map(k=>[k,state.analytics[k]||{},previous?.analytics[k]])];
+  const changes=records.filter(([,now,old])=>!previous||JSON.stringify(now)!==JSON.stringify(old));
+  const oldOrg=previous?.analytics.organization,oldSettings=previous?.analytics.settings;
+  const changeOrg=!previous||JSON.stringify(state.analytics.organization)!==JSON.stringify(oldOrg),changeSettings=!previous||JSON.stringify(state.analytics.settings)!==JSON.stringify(oldSettings);
+  if(!changes.length&&!changeOrg&&!changeSettings)return;
   db.exec('SAVEPOINT business_write');
   try{
-   const remaining=new Map();for(const row of db.prepare('SELECT collection,record_key FROM business_records').all()){if(!remaining.has(row.collection))remaining.set(row.collection,new Set());remaining.get(row.collection).add(row.record_key)}
-   const put=(name,map)=>Object.entries(map).forEach(([key,v],n)=>{stmtInsert.run(name,key,n,JSON.stringify(v));remaining.get(name)?.delete(key)});
+   const keys=db.prepare('SELECT record_key FROM business_records WHERE collection=?');
    const remove=db.prepare('DELETE FROM business_records WHERE collection=? AND record_key=?');
-   put('students',state.pii.students);put('snapshots',state.snapshots);
-   for(const k of arrays)put(k,state.analytics[k]||[]);
-   for(const k of objects)put(k,state.analytics[k]||{});
-   for(const [c,keys] of remaining)for(const k of keys)remove.run(c,k);
-   stmtMeta.run('organization',JSON.stringify(state.analytics.organization));stmtMeta.run('settings',JSON.stringify({...state.analytics.settings,llmConfig:{enabled:false,provider:'openai_compatible',baseUrl:'',model:'',apiKey:'',desensitizeBeforeCall:true}}));
+   for(const [name,map,old] of changes){
+    const remaining=new Set(keys.all(name).map(r=>r.record_key)),oldOrd=old?new Map(Object.keys(old).map((k,i)=>[k,i])):null;
+    Object.entries(map).forEach(([key,v],ordinal)=>{
+     const exists=remaining.delete(key),payload=JSON.stringify(v);
+     if(!exists||!oldOrd||oldOrd.get(key)!==ordinal||JSON.stringify(old[key])!==payload)stmtInsert.run(name,key,ordinal,payload);
+    });
+    for(const key of remaining)remove.run(name,key);
+   }
+   if(changeOrg)stmtMeta.run('organization',JSON.stringify(state.analytics.organization));
+   if(changeSettings)stmtMeta.run('settings',JSON.stringify({...state.analytics.settings,llmConfig:{enabled:false,provider:'openai_compatible',baseUrl:'',model:'',apiKey:'',desensitizeBeforeCall:true}}));
    db.exec('RELEASE business_write');
   }catch(e){db.exec('ROLLBACK TO business_write; RELEASE business_write');throw e}
  }
  function begin(){inRoute=true;}
- function end(ok,previous){inRoute=false;if(ok){if(JSON.stringify(state)!==JSON.stringify(previous))write()}else state=previous}
+ function end(ok,previous){inRoute=false;if(ok)write(previous);else state=previous}
  function persist(){if(!inRoute)write()}
  function getPiiVault(){return state.pii}
  function getAnalyticsStore(){return state.analytics}
@@ -53,25 +108,58 @@ function createStore(db,DEFAULT_SETTINGS){
  function clearAllData(user){const old=state.analytics;state.pii={students:{}};state.snapshots={};state.analytics={...defaults(),organization:old.organization,users:old.users,classes:old.classes,settings:old.settings,dataVersions:[],auditLogs:old.auditLogs,scoreHistory:old.scoreHistory,aiActionReceipts:old.aiActionReceipts};appendAuditLog({user,action:'DATA_CLEAR',resource:'all'});persist()}
  function exportFullBackup(){
   const refs=[...state.analytics.v45ExamPapers,...state.analytics.studentPapers],bound=new Set(refs.map(p=>p.id));if(bound.size!==refs.length)throw Error('附件存在重复关联，请先由维护人员修复');const files=db.prepare('SELECT * FROM business_files').all().filter(f=>bound.has(f.id)).map(({content,...f})=>{const bytes=Buffer.from(content);if(bytes.length!==f.size)throw Error('附件大小不一致，无法导出完整备份');return {...f,sha256:digest(bytes),data:bytes.toString('base64')}});if(files.length!==bound.size)throw Error('存在缺失的关联附件，无法导出完整备份');
-  return {exportedAt:new Date().toISOString(),version:'5.0.0',backupFormat:'classlens-business-1',pii:clone(state.pii),analytics:clone({...state.analytics,users:[],settings:{...state.analytics.settings,llmConfig:{enabled:false}}}),snapshots:clone(state.snapshots),files};
+  const payload={exportedAt:new Date().toISOString(),version:'5.0.0',backupFormat:'classlens-business-1',pii:clone(state.pii),analytics:clone({...state.analytics,users:[],settings:{...state.analytics.settings,llmConfig:{enabled:false}}}),snapshots:clone(state.snapshots),files};
+  payload.authentication={version:1,sourceId:backupKeyId,mac:backupMac(payload)};return payload;
  }
  function restoreFromBackupPayload(backup,user){
   const isObj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v), valid=(condition,msg)=>{if(!condition)throw Error(msg)};
   const str=(v,max=255)=>typeof v==='string'&&v.length>0&&v.length<=max;
+  const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+  const optionalDate=v=>v===undefined||v===null||v===''||date(v);
+  const timestamp=v=>typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v));
+  const num=v=>typeof v==='number'&&Number.isFinite(v)||typeof v==='string'&&v.trim()!==''&&/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())&&Number.isFinite(Number(v));
+  let signedLocal=false;
+  if(backup?.authentication!==undefined){const ac=backup.authentication;valid(isObj(ac)&&ac.version===1&&/^[0-9a-f]{32}$/.test(ac.sourceId)&&/^[0-9a-f]{64}$/.test(ac.mac),'备份来源校验信息无效');
+   if(ac.sourceId===backupKeyId){signedLocal=timingSafeEqual(Buffer.from(ac.mac,'hex'),Buffer.from(backupMac(backup),'hex'));valid(signedLocal,'本机备份的完整性校验失败：文件内容已改变，请使用原始备份')}}
+
   valid(backup?.version==='5.0.0'&&backup.backupFormat==='classlens-business-1'&&isObj(backup.pii?.students)&&isObj(backup.analytics)&&Array.isArray(backup.files)&&isObj(backup.snapshots),'请选择本版本导出的完整业务数据备份');
   const a=backup.analytics,students=backup.pii.students,users=clone(state.analytics.users),userIds=new Set(users.map(u=>u.user_id));
   for(const k of arrays)if(k!=='users'&&k!=='scoreHistory'&&k!=='aiActionReceipts')valid(Array.isArray(a[k]),'备份缺少业务集合：'+k);
   for(const k of objects)valid(isObj(a[k]),'备份缺少业务集合：'+k);
   valid(isObj(a.settings)&&isObj(a.settings.subjectRules)&&isObj(a.organization),'备份设置无效');
+  const settingsPatch=clone({subjectRules:a.settings.subjectRules,analysisRules:a.settings.analysisRules,alertThresholds:a.settings.alertThresholds,organization:a.organization});
+  validateSettingsPatch(settingsPatch,state.analytics.organization);
+  a.settings.subjectRules=settingsPatch.subjectRules;
+  if(settingsPatch.analysisRules!==undefined)a.settings.analysisRules=settingsPatch.analysisRules;
+  if(settingsPatch.alertThresholds!==undefined)a.settings.alertThresholds=settingsPatch.alertThresholds;
+  a.organization=settingsPatch.organization;
+
+
   const classes=new Set(a.classes), noSet=new Set();
   valid(classes.size===a.classes.length&&a.classes.every(x=>str(x,100)&&x!=='ALL'&&x!=='*'),'班级数据无效');
   for(const u of users)for(const c of u.allowed_classes||[])valid(c==='*'||classes.has(c),'备份缺少当前账号已授权班级，请先核对授权');
   for(const u of users)for(const k of u.allowed_subjects||[])valid(k==='*'||Object.hasOwn(a.settings.subjectRules,k),'备份缺少当前账号已授权学科，请先核对授权');
   const validStudent=(id,st)=>str(id,150)&&/^st_[a-z0-9_-]+$/i.test(id)&&st?.student_uid===id&&str(st.student_no,100)&&str(st.real_name,100)&&classes.has(st.class_name);
   for(const [id,st] of Object.entries(students)){valid(validStudent(id,st)&&!noSet.has(st.student_no),'学生身份或学号重复、错误');noSet.add(st.student_no)}
-  const exams=new Map();for(const ex of a.exams){valid(str(ex?.exam_id,150)&&!exams.has(ex.exam_id)&&str(ex.title,200)&&/^\d{4}-\d{2}-\d{2}$/.test(ex.exam_date)&&Array.isArray(ex.classes)&&ex.classes.length>0&&ex.classes.every(c=>classes.has(c))&&isObj(ex.subjects)&&Object.keys(ex.subjects).length>0&&Object.values(ex.subjects).every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=1000),'考试数据或班级学科关联无效');exams.set(ex.exam_id,ex)}
-  const refs=new Set();
-  for(const [table,rows] of [['scores',a.scores],['questionScores',a.questionScores]])for(const x of rows){const ex=exams.get(x.exam_id),st=Object.hasOwn(students,x.student_uid)?students[x.student_uid]:null,full=Number(x.full_score),key=[table,x.exam_id,x.student_uid,x.subject,x.question_no||''].join('|');valid(ex&&st&&ex.classes.includes(st.class_name)&&Object.hasOwn(ex.subjects,x.subject)&&Number.isFinite(full)&&full>0&&full<=1000&&!refs.has(key),'成绩关联或重复记录无效');refs.add(key);if(table==='scores'){valid(Number(ex.subjects[x.subject])===full&&['PRESENT','ABSENT','EXEMPT','NO_SUBMIT'].includes(x.status),'成绩状态或满分无效');valid(x.status==='PRESENT'?typeof x.score==='number'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=full:x.score===null,'成绩分值无效')}else valid(typeof x.score==='number'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=full,'试题分值无效')}
+  const exams=new Map();for(const ex of a.exams){valid(str(ex?.exam_id,150)&&!exams.has(ex.exam_id)&&str(ex.title,200)&&date(ex.exam_date)&&Array.isArray(ex.classes)&&ex.classes.length>0&&ex.classes.every(c=>classes.has(c))&&isObj(ex.subjects)&&Object.keys(ex.subjects).length>0&&Object.values(ex.subjects).every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<=1000),'考试数据或班级学科关联无效');exams.set(ex.exam_id,ex)}
+  const refs=new Set(),official=new Map(),questions=new Map();
+  const pair=x=>JSON.stringify([x.exam_id,x.student_uid,x.subject]);
+  for(const [table,rows] of [['scores',a.scores],['questionScores',a.questionScores]])for(const x of rows){
+   valid(isObj(x),'成绩结构无效');const ex=exams.get(x.exam_id),st=Object.hasOwn(students,x.student_uid)?students[x.student_uid]:null,full=Number(x.full_score),pk=pair(x),qno=String(x.question_no??'').trim(),key=JSON.stringify([table,pk,table==='scores'?'':qno]);
+   valid(ex&&st&&ex.classes.includes(st.class_name)&&Object.hasOwn(ex.subjects,x.subject)&&num(x.full_score)&&full>0&&full<=1000&&!refs.has(key),'成绩关联或重复记录无效');refs.add(key);
+   if(table==='scores'){valid(!qno&&Number(ex.subjects[x.subject])===full&&['PRESENT','ABSENT','EXEMPT','NO_SUBMIT'].includes(x.status),'成绩状态、题号或满分无效');valid(x.status==='PRESENT'?typeof x.score==='number'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=full:x.score===null,'成绩分值无效');official.set(pk,x)}
+   else {valid(qno&&qno.length<=80&&typeof x.score==='number'&&Number.isFinite(x.score)&&x.score>=0&&x.score<=full,'试题分值无效');const g=questions.get(pk)||{score:0,full:0,rows:[]};g.score+=x.score;g.full+=full;g.rows.push(x);questions.set(pk,g)}
+  }
+  // Records retained after a confirmed grade change may no longer agree with the formal score.
+  // Such historical rows remain quarantined from analytics; preserve trusted local originals only.
+  const localQ=new Map();for(const q of state.analytics.questionScores){const k=pair(q),g=localQ.get(k)||[];g.push(q);localQ.set(k,g)}
+  for(const [pk,g] of questions){const r=official.get(pk);valid(r,'小题关联的正式成绩不存在');const full=Number(r.full_score);
+   const coherent=r.status==='PRESENT'&&g.full-full<=1e-8&&g.score-r.score<=1e-8&&(g.full-g.score)-(full-r.score)<=1e-8;
+   if(!coherent){const existing=localQ.get(pk)||[],sameRows=existing.length===g.rows.length&&g.rows.every(x=>existing.some(y=>same(x,y)));
+    const localHistory=(state.analytics.scoreHistory||[]).some(h=>!h.restored_unverified&&h.examId===r.exam_id&&h.studentUid===r.student_uid&&h.subject===r.subject&&h.newScore===r.score&&h.newStatus===r.status&&['SCORE_DIRECT_UPDATE','SCORE_CORRECTION_APPROVED'].includes(h.kind));
+    valid(signedLocal||sameRows&&localHistory,'累计小题得分与正式成绩不一致，且没有可核实的本机原始记录，需人工核实后恢复');
+   }
+  }
   const files=new Map();
   for(const f of backup.files){valid(/^p_[a-z0-9_-]{8,100}$/i.test(f.id)&&!files.has(f.id)&&str(f.name)&&typeof f.type==='string'&&/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(f.type)&&typeof f.data==='string'&&f.data.length<=17*1024*1024&&/^[a-z0-9+/]+={0,2}$/i.test(f.data)&&(!f.class_name||classes.has(f.class_name)),'附件元数据无效');const content=Buffer.from(f.data,'base64');valid(content.length===f.size&&content.length>0&&content.length<=12*1024*1024,'附件数据大小不一致');valid(typeof f.sha256==='string'&&/^[0-9a-f]{64}$/.test(f.sha256)&&digest(content)===f.sha256,'附件完整性校验失败，备份可能已损坏');files.set(f.id,{...f,content,owner:userIds.has(f.owner)?f.owner:user.user_id})}
   const fileRefs=new Set();
@@ -80,25 +168,41 @@ function createStore(db,DEFAULT_SETTINGS){
   valid(fileRefs.size===files.size,'备份包含未关联的附件');
   const idFields={studentPractices:'id',v4Corrections:'id',interventions:'intervention_id',stageGoals:'goal_id',communications:'comm_id',schedules:'schedule_id',todos:'todo_id',notifications:'notif_id',teachingPlans:'plan_id',lessonPreps:'prep_id',assignments:'assignment_id',assessments:'assessment_id',resources:'resource_id',leaveRequests:'leave_id',classActivities:'activity_id',dutySchedules:'duty_id',teacherCollabs:'collab_id',studentGrowthNotes:'note_id'};
   for(const [table,key] of Object.entries(idFields)){const seen=new Set();for(const rec of a[table]){valid(isObj(rec)&&str(rec[key],150)&&!seen.has(rec[key]),'业务记录主键错误：'+table);seen.add(rec[key]);const cls=rec.class_name||rec.className;valid(!cls||cls==='ALL'||classes.has(cls),'业务记录关联班级无效：'+table);for(const uid of [rec.student_uid,rec.studentUid,...(rec.student_uids||[])].filter(Boolean))valid(Object.hasOwn(students,uid)&&(!cls||cls==='ALL'||students[uid].class_name===cls),'业务记录关联学生无效：'+table)}}
+  const datesFor={schedules:['date'],todos:['due_date'],classActivities:['date'],leaveRequests:['start_date','end_date'],teacherCollabs:['due_date'],studentGrowthNotes:['date','next_check_date'],interventions:['intervention_date'],stageGoals:['baseline_date','deadline_date'],communications:['follow_up_date']};
+  for(const [table,keys] of Object.entries(datesFor))for(const rec of a[table])for(const k of keys)valid(optionalDate(rec[k]),'业务日期无效：'+table+' / '+k);
+  for(const r of a.leaveRequests)valid(date(r.start_date)&&date(r.end_date)&&r.start_date<=r.end_date&&Date.parse(r.end_date)-Date.parse(r.start_date)<=365*86400000,'请假日期范围无效');
+  for(const r of a.studentGrowthNotes)valid(!r.next_check_date||!r.date||r.next_check_date>=r.date,'成长观察复查时间无效');
+  for(const r of Object.values(a.alertActions))valid(isObj(r)&&optionalDate(r.due_date)&&optionalDate(r.snooze_until),'学情提醒日期无效');
   for(const rec of [...a.interventions,...a.stageGoals])valid(!rec.baseline_exam_id||exams.has(rec.baseline_exam_id),'教学记录关联考试无效');
-  for(const rec of a.v4Corrections)valid(exams.has(rec.examId)&&Object.hasOwn(students,rec.studentUid)&&refs.has(['scores',rec.examId,rec.studentUid,rec.subject,''].join('|')),'成绩修正关联无效');
+  for(const rec of a.v4Corrections)valid(exams.has(rec.examId)&&Object.hasOwn(students,rec.studentUid)&&official.has(JSON.stringify([rec.examId,rec.studentUid,rec.subject])),'成绩修正关联无效');
   for(const rec of a.communications)valid(exams.has(rec.exam_id),'沟通记录关联考试无效');
-  for(const [key,att] of Object.entries(a.attendance)){const cls=key.split('|')[0];valid(classes.has(cls)&&isObj(att.marks),'考勤数据无效');for(const id of Object.keys(att.marks))valid(Object.hasOwn(students,id)&&students[id].class_name===cls,'考勤学生关联错误')}
+  for(const [key,att] of Object.entries(a.attendance)){const [cls,day,session,...rest]=key.split('|');valid(classes.has(cls)&&date(day)&&(!rest.length)&&isObj(att.marks),'考勤数据或日期无效');for(const id of Object.keys(att.marks))valid(Object.hasOwn(students,id)&&students[id].class_name===cls,'考勤学生关联错误')}
   // Authenticate and model configuration are intentionally outside the business backup.
   // Discard user-supplied snapshots: restoring unvalidated historical data could bypass the checks above.
   const next=defaults();for(const k of [...arrays,...objects])if(k!=='users')next[k]=clone(['scoreHistory','aiActionReceipts'].includes(k)?(Array.isArray(a[k])?a[k]:[]):a[k]);
   next.users=users;next.organization=clone(a.organization);next.settings={...clone(DEFAULT_SETTINGS),subjectRules:clone(a.settings.subjectRules),analysisRules:{...DEFAULT_SETTINGS.analysisRules,...a.settings.analysisRules},alertThresholds:{...DEFAULT_SETTINGS.alertThresholds,...a.settings.alertThresholds},llmConfig:{enabled:false,provider:'openai_compatible',baseUrl:'',apiKey:'',model:'',desensitizeBeforeCall:true}};
-  const oldAudits=state.analytics.auditLogs;next.auditLogs=[...oldAudits,...next.auditLogs.filter(x=>!oldAudits.some(y=>y.log_id===x.log_id))];
-  next.scoreHistory=[...(state.analytics.scoreHistory||[]),...next.scoreHistory.filter(x=>!(state.analytics.scoreHistory||[]).some(y=>y.id===x.id))];next.aiActionReceipts=[...(state.analytics.aiActionReceipts||[])];next.dataVersions=[];state={pii:{students:clone(students)},analytics:next,snapshots:{}};
+  const historical=(rows,old,id,check)=>{
+   const seen=new Set(),known=new Map(old.map(x=>[x[id],x])),output=[...old];
+   for(const x of rows){valid(isObj(x)&&str(x[id],150)&&!seen.has(x[id])&&check(x),'备份审计历史坏损或记录重复：'+id);seen.add(x[id]);
+    const prior=known.get(x[id]);if(prior){const {restored_unverified:a,...p}=prior,{restored_unverified:b,...n}=x;valid(same(p,n),'备份试图覆盖本机已有审计记录，已拒绝');continue}
+    output.push({...x,...(!signedLocal||x.restored_unverified?{restored_unverified:true}:{})});
+   }return output
+  };
+  const auditOK=x=>str(x.user_id,150)&&str(x.user_name,200)&&str(x.role_code,80)&&str(x.action,150)&&typeof x.detail==='string'&&x.detail.length<=4000&&timestamp(x.created_at);
+  const gradeMark=(value,status)=>['PRESENT','ABSENT','EXEMPT','NO_SUBMIT'].includes(status)&&(status==='PRESENT'?typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1000:value===null);
+  const historyOK=x=>str(x.operator,150)&&str(x.className,100)&&str(x.subject,80)&&str(x.examId,150)&&str(x.studentUid,150)&&['SCORE_DIRECT_UPDATE','SCORE_CORRECTION_APPROVED','SCORE_CORRECTION_REJECTED'].includes(x.kind)&&timestamp(x.createdAt)&&gradeMark(x.oldScore,x.oldStatus)&&gradeMark(x.newScore,x.newStatus);
+  next.auditLogs=historical(next.auditLogs,state.analytics.auditLogs,'log_id',auditOK);
+  next.scoreHistory=historical(next.scoreHistory,state.analytics.scoreHistory||[],'id',historyOK);
+  next.aiActionReceipts=[...(state.analytics.aiActionReceipts||[])];next.dataVersions=[];state={pii:{students:clone(students)},analytics:next,snapshots:{}};
   db.exec('DELETE FROM business_files');const stmt=db.prepare('INSERT INTO business_files VALUES(?,?,?,?,?,?,?,?,?)');for(const f of files.values())stmt.run(f.id,f.name,f.type,f.size,f.owner,f.class_name||'',f.subject||'',f.created_at||new Date().toISOString(),f.content);
   appendAuditLog({user,action:'BACKUP_RESTORE',resource:'business',detail:'已恢复业务数据与附件；账号及模型配置未变更；历史回退快照未导入'});persist();
-  return {ok:true,students:Object.keys(students).length,exams:exams.size,files:files.size,historySnapshotsRestored:false};
+  return {ok:true,students:Object.keys(students).length,exams:exams.size,files:files.size,historySnapshotsRestored:false,sourceVerified:signedLocal};
  }
  function upsertUser(u){if(!u?.user_id)throw new Error('用户ID缺失');const safe={user_id:String(u.user_id),org_id:'org_local',display_name:String(u.display_name||u.username||u.user_id),role_code:String(u.role_code||'teacher'),role_name:String(u.role_name||''),allowed_classes:Array.isArray(u.allowed_classes)?u.allowed_classes.map(String):[],allowed_subjects:Array.isArray(u.allowed_subjects)?u.allowed_subjects.map(String):[],allowed_grades:Array.isArray(u.allowed_grades)?u.allowed_grades.map(String):[]};let users=state.analytics.users,i=users.findIndex(x=>x.user_id===safe.user_id);if(i<0)users.push(safe);else users[i]=safe;persist();return clone(safe)}
  function getUsers(){return clone(state.analytics.users)}
  function getUser(id){return clone(state.analytics.users.find(u=>u.user_id===id)||null)}
  function initOrganization({name,classNames}){if(name)state.analytics.organization.name=String(name).trim().slice(0,150);if(classNames)for(const x of classNames){const c=String(x).trim();if(c&&c.length<100&&!state.analytics.classes.includes(c))state.analytics.classes.push(c)};persist();return clone(state.analytics.organization)}
  load();
- return {DEFAULT_SETTINGS,initStore:()=>{},persist,getPiiVault,getAnalyticsStore,getSubjectRule,appendAuditLog,createVersionSnapshot,restoreVersionSnapshot,upsertStudentPii,getStudentPii,listAllStudentsPii,resetToSeedData:()=>{throw new Error('未提供示例数据')},clearAllData,exportFullBackup,restoreFromBackupPayload,upsertUser,getUsers,getUser,initOrganization,getState:()=>clone(state),reload:load,begin,end};
+ return {DEFAULT_SETTINGS,initStore:()=>{},persist,getPiiVault,getAnalyticsStore,getSubjectRule,appendAuditLog,createVersionSnapshot,restoreVersionSnapshot,upsertStudentPii,getStudentPii,listAllStudentsPii,resetToSeedData:()=>{throw new Error('未提供示例数据')},clearAllData,exportFullBackup,restoreFromBackupPayload,upsertUser,getUsers,getUser,initOrganization,getState:()=>clone(state),getStateView:()=>state,reload:load,begin,end};
 }
-module.exports={createStore};
+module.exports={createStore,validateSettingsPatch};

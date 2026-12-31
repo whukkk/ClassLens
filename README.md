@@ -5,7 +5,7 @@
   <p>为班主任、学科教师和年级组长设计的 Windows 桌面软件。<br/>从每天的课表和待办，到一学期的成绩变化，都有地方可查。</p>
   <p>
     <a href="https://github.com/whukkk/ClassLens/releases/latest"><img alt="Download Windows" src="https://img.shields.io/badge/Windows-下载安装-2563EB?style=flat-square&logo=windows&logoColor=white" /></a>
-    <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.3"><img alt="Version v0.0.3" src="https://img.shields.io/badge/版本-v0.0.3-64748B?style=flat-square" /></a>
+    <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.4"><img alt="Version v0.0.4" src="https://img.shields.io/badge/版本-v0.0.4-64748B?style=flat-square" /></a>
     <a href="https://github.com/whukkk/ClassLens/issues"><img alt="GitHub Issues" src="https://img.shields.io/github/issues/whukkk/ClassLens?style=flat-square" /></a>
     <a href="https://github.com/whukkk/ClassLens/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/whukkk/ClassLens?style=flat-square" /></a>
   </p>
@@ -13,13 +13,13 @@
     <a href="https://github.com/whukkk/ClassLens/releases/latest"><b>下载 Windows 版</b></a> ·
     <a href="docs/新手使用手册.md">新手使用手册</a> ·
     <a href="docs/模型接入与配置说明.md">模型配置</a> ·
-    <a href="docs/0.0.3实际验收报告.md">验收记录</a>
+    <a href="docs/0.0.4实际验收报告.md">验收记录</a>
   </p>
 </div>
 
 <p align="center"><img src="docs/screenshots/overview.png" alt="班镜主工作台：课程、待办、学生与成绩概况" width="100%" /></p>
 
-> **当前版本 v0.0.3，待完整验收。** 可以下载到 Windows 电脑试用。请先用虚构数据体验；真实外部模型、独立客户电脑、长期使用及学校数据合规尚待验收。本文的截图和案例均使用虚构学校与学生，不含真实学生资料。
+> **当前版本 v0.0.4，本机回归验收版。** 可以下载到 Windows 电脑试用。请先用虚构数据体验；真实外部模型、独立客户电脑、长期使用及学校数据合规尚待验收。本文的截图和案例均使用虚构学校与学生，不含真实学生资料。
 
 ## 关于班镜
 
@@ -35,9 +35,9 @@
 
 | 下载 | 说明 |
 | --- | --- |
-| [Windows x64 发行包（ZIP）](https://github.com/whukkk/ClassLens/releases/download/v0.0.3/ClassLens-v0.0.3-Windows-x64.zip) | 包含安装程序及运行文件，约 36.8 MB |
-| [校验文件 SHA256SUMS.txt](https://github.com/whukkk/ClassLens/releases/download/v0.0.3/SHA256SUMS.txt) | 用于确认下载文件的完整性 |
-| [完整源码包](https://github.com/whukkk/ClassLens/releases/download/v0.0.3/ClassLens-v0.0.3-Source.zip) | 适合开发者阅读和自行构建 |
+| [Windows x64 发行包（ZIP）](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/ClassLens-v0.0.4-Windows-x64.zip) | 包含安装程序及运行文件 |
+| [校验文件 SHA256SUMS.txt](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/SHA256SUMS.txt) | 用于确认下载文件的完整性 |
+| [完整源码包](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/ClassLens-v0.0.4-Source.zip) | 适合开发者阅读和自行构建 |
 | [新手使用手册](docs/新手使用手册.md) | 从第一次安装到成绩分析、权限和 AI 配置 |
 
 1. 下载 Windows 发行包，右键选择“全部解压缩”。
@@ -228,7 +228,7 @@ Windows 桌面窗口（WebView2）
 
 - **存储位置：** 默认数据目录为 `%LOCALAPPDATA%\ClassLensV5`；不要将其上传到公共仓库。
 - **备份与恢复：** 管理员可以导出业务 JSON 备份。账号凭证、模型密钥和 AI 对话不包含在业务 JSON 备份里。完整备份应在服务停止后由维护人员按说明办理。
-- **账号安全：** 密码使用 scrypt 散列，具备登录错误限制。0.0.3 最低门槛为 3 个字符，仅便于本机试用；三位密码不足以保护真实学生信息，学校使用应至少采用 12 位难猜的独立密码并完成安全验收。
+- **账号安全：** 密码使用 scrypt 散列，具备登录错误限制。0.0.4 最低门槛为 3 个字符，仅便于本机试用；三位密码不足以保护真实学生信息，学校使用应至少采用 12 位难猜的独立密码并完成安全验收。
 - **模型调用：** 外部模型会收到实际发送的文本或附件；本地部署不代表所有 AI 请求都离线。密钥由本机服务端加密保存。
 - **网络范围：** 目前只监听本机回环地址，不是多台电脑共享同一个学校数据库的系统。校园联网、多校托管和统一运维仍需进一步建设。
 
@@ -263,13 +263,13 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 
 | 项目 | 验证情况 |
 | --- | --- |
-| 本机 Windows 安装包 | v0.0.3 隔离环境校验 52 个文件，检查数据库初始化、窗口显示、最大化恢复、托盘与退出 |
-| 本机数据和权限 | 5.3 基线实际回归覆盖账号权限、成绩审批、业务读写、数据迁移；v0.0.3 重点复测密码、账号偏好及兼容 |
+| 本机 Windows 安装包 | 验证细节见本版本验收记录 |
+| 本机数据和权限 | 此次重点审计访问控制、数据一致性、成绩审批、异常输入及升级兼容；测试结果见验收记录 |
 | AI 接口 | 已有真实 HTTP/SSE/JSON 请求实现及本地协议回归；未进行真实外部供应商联调 |
 | 独立客户电脑、长时间教学使用 | 尚未完成最终验收 |
 | 多电脑校园共享、学校隐私安全合规 | 尚未完成 |
 
-本次发布保留此前真实后端与数据迁移方案，版本显示为 v0.0.3。较早开发版的测试记录中可能出现 5.3/5.3.1，这是历史开发标签，并非本次发行号。详细测试阶段、实测数值和未验证内容见 [v0.0.3 验收记录](docs/0.0.3实际验收报告.md)。
+本次维护继续保留真实后端与数据迁移方案，并对权限、前后端交互、模型接入和 Windows 交付进行交叉审计。完整变动见 [更新日志](CHANGELOG.md)。较早开发版的测试记录中可能出现 5.3/5.3.1，这是历史开发标签，并非本次发行号。详细测试阶段、实测数值和未验证内容见 [v0.0.4 验收记录](docs/0.0.4实际验收报告.md)。
 
 **暂不提供的能力：** 微信文件直读、内置相机拍照、PDF 图像 OCR、自动从外部网站搜集题目、任意电脑操作和校园多设备共享。可以自行把有权使用的微信文件另存为受支持的本地文件，再按需选取；当前版本不冒充已经接入这些外部功能。
 
@@ -281,7 +281,7 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 | 如何开通和管理不同身份的账号 | [权限体系与升级指南](docs/权限体系与升级指南.md) |
 | 如何添加多个自己的模型服务 | [模型接入与配置说明](docs/模型接入与配置说明.md) |
 | 运行环境、备份、升级与维护 | [部署与维护说明](docs/部署与维护说明.md) |
-| 是否经过实际测试、还有哪些问题 | [v0.0.3 实际验收报告](docs/0.0.3实际验收报告.md) |
+| 是否经过实际测试、还有哪些问题 | [v0.0.4 实际验收报告](docs/0.0.4实际验收报告.md) |
 | 下载 Windows 版本和源码 | [Releases](https://github.com/whukkk/ClassLens/releases/latest) |
 
 ## 反馈与交流
@@ -296,3 +296,4 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
   <p>班镜 ClassLens · 让老师更容易找到自己的教学记录。</p>
   <p><a href="https://github.com/whukkk/ClassLens/releases/latest">下载试用</a> · <a href="docs/新手使用手册.md">查看手册</a> · <a href="https://github.com/whukkk/ClassLens/issues">反馈问题</a></p>
 </div>
+

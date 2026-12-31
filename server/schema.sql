@@ -36,8 +36,7 @@ CREATE TABLE IF NOT EXISTS account_access (
   approved_at INTEGER,
   updated_at INTEGER NOT NULL
 );
-INSERT OR IGNORE INTO account_access(user_id,status,strict_scope,updated_at)
- SELECT user_id,CASE WHEN disabled=1 THEN 'disabled' ELSE 'enabled' END,0,created_at FROM account_credentials;
+
 CREATE TABLE IF NOT EXISTS auth_grade_classes (
   class_name TEXT PRIMARY KEY,
   grade_name TEXT NOT NULL

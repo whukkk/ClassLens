@@ -30,7 +30,7 @@
   async function businessJSON(route,method='GET',payload){
     let res;try{res=await fetch(route,{method,credentials:'same-origin',headers:headers(payload!==undefined),body:payload===undefined?undefined:JSON.stringify(payload)});}catch(e){throw new Error('工作台连接中断，保存结果尚未确认。请在同一窗口重试以复用操作编号。');}
     let raw;try{raw=await res.json()}catch{raw={};}
-    if(!res.ok||raw.ok===false)throw new Error(jsonError(raw,res.status));return raw;
+    if(!res.ok||raw.ok===false){window.ClassLensAuth?.handleApiFailure(res.status,raw.code);throw new Error(jsonError(raw,res.status));}return raw;
   }
   async function verifyBusiness(route,listKey,idKey,id){
     if(typeof id!=='string'||!id)throw new Error('接口未返回有效业务记录标识，不能确认保存成功。');
@@ -192,6 +192,7 @@
   }
   function headers(hasBody, accept) {
     var h = {Accept: accept || 'application/json'};
+    var actor=window.ClassLensAuth?.actorId();if(!actor)throw new Error('登录已失效，请重新登录。');h['X-ClassLens-Actor']=actor;
     if (hasBody) h['Content-Type'] = 'application/json';
     var csrf = document.querySelector('meta[name="csrf-token"]');
     var token = window.classlensCSRFToken || (csrf && csrf.content);
@@ -206,7 +207,7 @@
     catch(e) { if (e.name === 'AbortError') throw e; throw new Error('连接工作台服务失败，请确认软件服务正在运行。'); }
     if (res.status === 204) return {};
     var j; try { j = await res.json(); } catch(e) { j = {}; }
-    if (!res.ok) { var err = new Error(jsonError(j,res.status)); err.status = res.status;err.code=j.code; throw err; }
+    if (!res.ok) { window.ClassLensAuth?.handleApiFailure(res.status,j.code);var err = new Error(jsonError(j,res.status)); err.status = res.status;err.code=j.code; throw err; }
     return j;
   }
   function items(x, name) {
@@ -334,7 +335,7 @@
     var toolLine=$('label','ai5-tool-optin');var toolToggle=$('input');toolToggle.type='checkbox';toolToggle.setAttribute('aria-label','允许模型提出受控操作草稿');toolLine.append(toolToggle,$('span','','允许模型提出待办 / 教学计划草稿（需手工确认）'));toolLine.title='仅在支持 OpenAI 兼容 function tools 的模型上使用；没有自动执行权限。';
     var reading=$('div','ai5-reading');var jump=button('回到最新',function(){scroll(true);});jump.classList.add('ai5-jump-latest');jump.hidden=true;jump.prepend(aiIcon('down'));
     reading.append(messages,jump);compose.append(prompt,attachmentList,toolLine,footer);pane.append(bar,reading,compose);layout.append(sidebar,pane);root.append(layout);host.append(root);
-    var state={id:null,profiles:[],chats:[],busy:false,loading:false,controller:null,mark:mark,root:root,draftContext:pendingContext,draftChats:new Map(),loadEpoch:0,attachments:[],readingFile:false,chatBaseUrl:'',followLatest:true,scrollFrame:0,keyboardSend:false}; active=state;
+    var state={id:null,profiles:[],chats:[],busy:false,loading:false,controller:null,mark:mark,root:root,draftContext:pendingContext,draftChats:new Map(),loadEpoch:0,attachments:[],readingFile:false,chatBaseUrl:'',providerLocked:true,followLatest:true,scrollFrame:0,keyboardSend:false}; active=state;
     pendingContext=null;
     var startClean=!!state.draftContext||pendingText!==null;
     state.setContext=function(ctx){state.draftContext=ctx;if(ctx&&!state.busy){state.loadEpoch++;state.loading=false;state.id=null;state.chatBaseUrl='';drawChats();drawHistory([]);historyNote.textContent='新会话';busy(false);}};
@@ -487,7 +488,7 @@
             var actions=$('div','ai5-message-actions');
             if(modelText.trim())actions.append(button('复制回复',async function(){
               if(!content.trim())return;
-              try{if(!navigator.clipboard?.writeText)throw new Error('clipboard unavailable');await navigator.clipboard.writeText(content);}
+              await window.ClassLensAuth.verifyCurrent();try{if(!navigator.clipboard?.writeText)throw new Error('clipboard unavailable');await navigator.clipboard.writeText(content);}
               catch(e){var field=$('textarea','ai5-copy-buffer');field.value=content;document.body.append(field);field.select();var copied=false;try{copied=document.execCommand('copy');}finally{field.remove();}if(!copied)throw new Error('未能访问剪贴板，可选中回复文字后手动复制。');}
               status(root,'回复已复制。');
             }));
@@ -555,7 +556,7 @@
         if(!current()||epoch!==state.loadEpoch)return;
         state.draftContext=null;
         var info=chatInfo(raw);
-        state.id=id;state.chatBaseUrl=info.baseUrl||'';drawChats();
+        state.id=id;state.chatBaseUrl=info.baseUrl||'';state.providerLocked=info.providerLocked!==false;drawChats();
         var profile=info.profileId||info.profile_id;
         var model=info.model||info.modelId||info.model_id;
         if(profile&&model)profileSelect(state.profiles,select,[String(profile),String(model)]);
@@ -610,9 +611,14 @@
       if(retry&&!state.id)return;if(!retry&&!text){prompt.focus();return;}
       var selectedProfile=state.profiles.find(function(p){return idOf(p)===selection[0];});
       if(state.chatBaseUrl&&selectedProfile&&baseOf(selectedProfile)!==state.chatBaseUrl){
-        if(retry){status(root,'重新生成必须使用原会话所属的模型服务；如需其他服务请新建会话。');return;}
-        if(!await confirmDialog('切换模型服务','现有会话的内容不会发送到另一家服务。新建会话，并向新服务发送这条消息及此次选中的附件？','新建会话'))return;
-        state.id=null;state.chatBaseUrl='';drawHistory([]);
+        if(state.providerLocked===false){
+          const detail=retry?'该会话尚无成功或部分模型回复。选择继续后，上次问题与附件将发送至新模型服务。':'该会话尚无成功或部分模型回复。选择继续后，仅发送本次问题及选中的附件，不发送失败的历史问题。';
+          if(!await confirmDialog('切换模型服务',detail,'确认切换并发送'))return;
+        }else{
+          if(retry){status(root,'重新生成必须使用原会话所属的模型服务；如需其他服务请新建会话。');return;}
+          if(!await confirmDialog('切换模型服务','现有会话的内容不会发送到另一家服务。新建会话，并向新服务发送这条消息及此次选中的附件？','新建会话'))return;
+          state.id=null;state.chatBaseUrl='';drawHistory([]);
+        }
       }
       var files=retry?[]:state.attachments.slice(),useTools=toolToggle.checked;
       if(files.length&&!await confirmDialog('发送附件给模型','所选附件的文字或图片将随提示一并发送至模型服务并保存在本机历史中。'+(files.some(a=>a.format)?'Office 文件仅发送本地提取后的文本，不上传原二进制文件。':'')+(files.some(a=>a.truncated)?'部分附件已截断，请先核对提取范围。':'')+'请确认不包含不必要的学生个人信息。','发送'))return;
@@ -629,7 +635,7 @@
         try{response=await fetch(BASE+'/chats/'+encodeURIComponent(id)+'/stream',{
           method:'POST',credentials:'same-origin',headers:headers(true,'text/event-stream'),body:JSON.stringify(retry?{retry:true,profileId:selection[0],model:selection[1],useTools}:{text:text,profileId:selection[0],model:selection[1],attachments:files,useTools}),signal:controller.signal
         });}catch(e){if(e.name==='AbortError')throw e;throw new Error('无法连接模型服务，请检查网络或模型配置。');}
-        if(!response.ok){var errbody;try{errbody=await response.json();}catch(e){}revoked=response.status===401||response.status===403;throw new Error(jsonError(errbody,response.status));}
+        if(!response.ok){var errbody;try{errbody=await response.json();}catch(e){}revoked=response.status===401||response.status===403||errbody?.code==='EXPECTED_ACCOUNT_MISMATCH';window.ClassLensAuth?.handleApiFailure(response.status,errbody?.code);throw new Error(jsonError(errbody,response.status));}
         if(!response.body || !(response.headers.get('content-type')||'').includes('text/event-stream'))throw new Error('模型接口未返回可读取的流式响应。');
         status(root,'正在思考 · 等待模型响应…');
         await readSSE(response.body,function(event, raw){
@@ -675,7 +681,7 @@
               var saved=chatMessages(snapshot);
               if(saved.length)drawHistory(saved,true);
               else if(!savedByServer)emptyMessages('开始新的对话','输入任意问题即可向当前选择的模型发起对话。');
-              historyNote.textContent=chatInfo(snapshot).title||'当前会话';state.chatBaseUrl=chatInfo(snapshot).baseUrl||'';
+              historyNote.textContent=chatInfo(snapshot).title||'当前会话';state.chatBaseUrl=chatInfo(snapshot).baseUrl||'';state.providerLocked=chatInfo(snapshot).providerLocked!==false;
             }}
           }catch(e){
             if(e.status===401||e.status===403){state.id=null;state.chatBaseUrl='';state.draftChats.clear();state.attachments=[];prompt.value='';emptyMessages('账号权限已变化','请重新登录或新建会话。');}

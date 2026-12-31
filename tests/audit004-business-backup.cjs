@@ -1,0 +1,34 @@
+"use strict";
+// Actual HTTP service, isolated fictional data, no external model requests.
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
+const root=process.env.CLASSLENS_QA_ROOT||path.resolve(__dirname,'..'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'classlens-audit004-business-')),ready=path.join(dir,'ready.json');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));let proc,base,log='',pass='QAc!'+crypto.randomBytes(12).toString('hex'),results=[];const A={},L={},M={},T={},N={},U={};
+const grade='测试年级',c1='验收一班',c2='验收二班',sub='数学';
+async function start(){if(fs.existsSync(ready))fs.unlinkSync(ready);proc=spawn(process.execPath,[path.join(root,'server/server.cjs'),'--data-dir',dir,'--port','0','--ready-file',ready],{windowsHide:true,stdio:['ignore','pipe','pipe']});for(const s of [proc.stdout,proc.stderr])s.on('data',x=>log+=x);for(let i=0;i<300;i++){if(proc.exitCode!==null)throw Error('startup failed '+log);if(fs.existsSync(ready)){try{const j=JSON.parse(fs.readFileSync(ready));base=j.url||'http://127.0.0.1:'+j.port;if((await fetch(base+'/api/health')).ok)return}catch{}}await sleep(100)}throw Error('startup timeout')}
+async function stop(){if(proc&&proc.exitCode===null&&proc.signalCode===null){const x=new Promise(r=>proc.once('exit',r));proc.kill();await x}}
+async function req(method,url,body,user=A){const h={Origin:base};if(user.cookie)h.Cookie=user.cookie;if(body!==undefined)h['Content-Type']='application/json';const res=await fetch(base+url,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});const cookies=res.headers.getSetCookie();if(cookies.length)user.cookie=cookies.map(c=>c.split(';')[0]).join('; ');const bytes=Buffer.from(await res.arrayBuffer());let j;try{j=JSON.parse(bytes.toString('utf8'))}catch{}return {status:res.status,j,bytes,mime:res.headers.get('content-type')}}
+async function call(method,url,body,user=A,status=200){const r=await req(method,url,body,user);assert.equal(r.status,status,method+' '+url+' '+JSON.stringify(r.j));return r.j}
+const get=(url,user,status)=>call('GET',url,undefined,user,status),post=(url,body,user,status)=>call('POST',url,body,user,status),put=(url,body,user,status)=>call('PUT',url,body,user,status),del=(url,user,status)=>call('DELETE',url,undefined,user,status);
+async function step(name,f){try{const detail=await f();results.push({name,status:'PASS',detail});console.log('PASS',name,detail??'')}catch(e){results.push({name,status:'FAIL',detail:String(e.message)});console.log('FAIL',name,e.message)}};
+const q=(p,query)=>p+'?'+new URLSearchParams(query);
+async function create(name,role,classes,subs,actor,target){const x=await post('/api/auth/users',{username:name,password:pass,confirmPassword:pass,displayName:name,role_code:role,allowed_grades:[grade],allowed_classes:classes,allowed_subjects:subs},actor);await post('/api/auth/login',{username:name,password:pass},target);return x.user.user_id}
+
+
+
+(async()=>{try{
+await start();await post('/api/auth/setup',{username:'qa_root',password:pass,confirmPassword:pass,displayName:'虚构校方',organization:'虚构校',gradeName:grade,classNames:[c1,c2]});await create('qa_lead','grade_lead',[],[],A,L);await create('qa_manager','homeroom_teacher',[c1],[],L,M);await create('qa_teacher','subject_teacher',[c1],[sub],M,T);
+const uid=(await post('/api/students/roster',{className:c1,name:'虚构学生',no:'QA01'},M)).student.student_uid,ex=(await post('/api/v45/intake/save',{title:'虚构成绩',date:'2026-12-02',classes:[c1],subjects:[{name:sub,full:100}],scores:[{uid,subject:sub,status:'PRESENT',score:78}]},M)).exam.exam_id;
+await post('/api/v45/intake/questions',{examId:ex,items:[{uid,subject:sub,questionNo:'1',questionType:'选择题',knowledgePoint:'虚构',score:70,fullScore:80}]},T);
+await post('/api/todos',{title:'虚构待办',class_name:c1,subject:sub,due_date:'2026-12-03'},T);
+const backup=await get('/api/data/backup',A),legacy=structuredClone(backup);delete legacy.authentication;
+await step('旧无签名备份正常恢复，真实来源明确未核验',async()=>{let r=await post('/api/data/restore',legacy,A);assert.equal(r.sourceVerified,false);assert.equal((await get(q('/api/analysis/class',{examId:ex,className:c1}),T)).overview.avgRate,78)});
+await step('不依赖新签名，旧格式的5种篡改均业务校验拒绝',async()=>{for(const f of [b=>b.analytics.exams[0].exam_date='2026-02-30',b=>b.analytics.settings.subjectRules[sub].fullScore=0,b=>b.analytics.scores.push({...b.analytics.scores[0],question_no:'fake',score:99}),b=>b.analytics.questionScores[0].score=79,b=>b.analytics.todos[0].due_date='INVALID']){let x=structuredClone(legacy);f(x);await post('/api/data/restore',x,A,400)}});
+await step('无签名备份修改既有审计、伪造异常历史均拒绝，未知完整外来记录明确标记',async()=>{let x=structuredClone(legacy);x.analytics.auditLogs[0].detail+='修改';await post('/api/data/restore',x,A,400);
+ x=structuredClone(legacy);x.analytics.scoreHistory=[{id:'forged-history'}];await post('/api/data/restore',x,A,400);
+ x=structuredClone(legacy);x.analytics.auditLogs.push({...x.analytics.auditLogs[0],log_id:'log_external_'+crypto.randomUUID(),detail:'外部历史来源'});await post('/api/data/restore',x,A);const r=(await get('/api/v4/audit?limit=500',A)).auditLogs.find(x=>x.detail==='外部历史来源');assert(r?.restored_unverified===true)});
+await step('正式成绩修正后旧小题从统计中隐藏，真实本机签名备份清除后恢复旧明细与审计',async()=>{await put('/api/scores',{examId:ex,studentUid:uid,subject:sub,status:'PRESENT',score:50,reason:'复核总分'},M);let x=await get(q('/api/analysis/class',{examId:ex,className:c1}),T);assert.equal(x.overview.avgRate,50);assert.equal(x.knowledgePoints.length,0);
+ const b=await get('/api/data/backup',A);assert(b.authentication.mac);assert.equal(b.analytics.questionScores.length,1);const unsigned=structuredClone(b);delete unsigned.authentication;const known=await post('/api/data/restore',unsigned,A);assert.equal(known.sourceVerified,false);
+ await post('/api/data/clear',{},A);await post('/api/data/restore',unsigned,A,400);
+ let restored=await post('/api/data/restore',b,A);assert.equal(restored.sourceVerified,true);x=await get(q('/api/analysis/class',{examId:ex,className:c1}),T);assert.equal(x.overview.avgRate,50);assert.equal(x.knowledgePoints.length,0);assert.equal((await get('/api/data/backup',A)).analytics.questionScores.length,1);
+ await stop();await start();await post('/api/auth/login',{username:'qa_root',password:pass},A);assert.equal((await post('/api/data/restore',b,A)).sourceVerified,true)});
+}finally{await stop();console.log('RESULT',JSON.stringify({pass:results.filter(x=>x.status==='PASS').length,fail:results.filter(x=>x.status==='FAIL').length,results}));if(path.resolve(dir).startsWith(path.resolve(os.tmpdir())+path.sep)&&path.basename(dir).startsWith('classlens-audit004-business-'))fs.rmSync(dir,{recursive:true,force:true,maxRetries:2});process.exitCode=results.some(x=>x.status==='FAIL')?1:0}})().catch(e=>{console.error(e.stack);process.exitCode=1});

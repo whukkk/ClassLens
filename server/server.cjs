@@ -81,8 +81,8 @@ async function body(req,route){
   if(bodyReaders>=12||bufferedBytes+size>MAX_BUFFERED)reject(429,'当前有较多上传请求，请稍后重试。','BUSY');
   const chunks=[];let total=0;bodyReaders++;
   try{
-    for await(const chunk of req){if(total+chunk.length>limit||bufferedBytes+chunk.length>MAX_BUFFERED)reject(413,'上传文件或请求内容过大，请拆分后重试。','BODY_TOO_LARGE');total+=chunk.length;bufferedBytes+=chunk.length;chunks.push(chunk)}
-    if(!total)return {};
+    for await(const chunk of req.iterator({destroyOnReturn:false})){if(total+chunk.length>limit||bufferedBytes+chunk.length>MAX_BUFFERED)reject(413,'上传文件或请求内容过大，请拆分后重试。','BODY_TOO_LARGE');total+=chunk.length;bufferedBytes+=chunk.length;chunks.push(chunk)}
+    req.classlensBodyBytes=total;if(!total)return {};
     const buf=Buffer.concat(chunks),contentType=String(req.headers['content-type']||'').toLowerCase();
     if(contentType.startsWith('multipart/form-data')){
       try{return await new Request('http://127.0.0.1/',{method:'POST',headers:{'content-type':req.headers['content-type']},body:buf}).formData()}catch{reject(400,'无法读取上传表单。','INVALID_MULTIPART')}
@@ -91,6 +91,19 @@ async function body(req,route){
     let result;try{result=JSON.parse(buf.toString('utf8'))}catch{reject(400,'请求格式不正确。','INVALID_JSON')}
     if(result==null||typeof result!=='object'||Array.isArray(result))reject(400,'请求须为对象。','INVALID_JSON');validateJSON(result);return result;
   }finally{bodyReaders--;bufferedBytes-=total}
+}
+// A TCP close while the peer is still sending a body can reset the response on Windows.
+// Drain a bounded amount of a rejected upload without retaining it in memory. Never
+// wait indefinitely for an untrusted sender or process the rejected payload.
+async function drainRejectedBody(req){
+  if(req.complete||req.destroyed){req.resume();return;}
+  await new Promise(resolve=>{
+    let drained=0,timer;const max=8*1024*1024;
+    const finish=()=>{clearTimeout(timer);req.removeListener('data',onData);req.removeListener('end',finish);req.removeListener('close',finish);req.removeListener('error',finish);req.pause();resolve();};
+    const onData=chunk=>{drained+=chunk.length;if(drained>max)finish();};
+    timer=setTimeout(finish,2000);
+    req.on('data',onData);req.once('end',finish);req.once('close',finish);req.once('error',finish);req.resume();
+  });
 }
 function staticFile(req,res,url){
   let decoded;try{decoded=decodeURIComponent(url.pathname);}catch{return fail(res,400,'页面地址不正确。','BAD_URL');}
@@ -106,7 +119,7 @@ function staticFile(req,res,url){
 let address=null;
 const server=http.createServer(async(req,res)=>{
   headers(res);
-  let user=null,url=null;
+  let user=null,url=null,parsingBody=false;
   try {
     const hostname=String(req.headers.host||'').toLowerCase(),allowed=address&&['127.0.0.1:'+address.port,'localhost:'+address.port];
     if(!allowed||!allowed.includes(hostname))return fail(res,421,'请通过本机地址访问。','INVALID_HOST');
@@ -117,25 +130,25 @@ const server=http.createServer(async(req,res)=>{
     if(origin&&origin!=='http://'+hostname)return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&['cross-site','same-site'].includes(fetchSite))return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&/%(?:2f|5c|00)/i.test(url.pathname))return fail(res,400,'无效接口地址。','BAD_URL');
-    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.3'});
+    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.4'});
     if(!url.pathname.startsWith('/api/')){if(req.method!=='GET'&&req.method!=='HEAD')return fail(res,405,'不支持此请求方式。','METHOD_NOT_ALLOWED');return staticFile(req,res,url);}
     user=auth.session(req);verifyExpectedActor(req,user);
     const mutation=req.method!=='GET'&&req.method!=='HEAD';if(mutation&&origin!=='http://'+hostname){res.setHeader('Connection','close');req.resume();return fail(res,403,'状态变更须来自当前工作台。','ORIGIN_REQUIRED');}
     const publicAuth=['/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/register','/api/auth/registration-options'].includes(url.pathname);
     if(!user&&!publicAuth){res.setHeader('Connection','close');req.resume();return fail(res,401,'请登录后继续。','AUTH_REQUIRED');}
-    const parsed=mutation?await body(req,url.pathname):{};
+    parsingBody=mutation;const parsed=mutation?await body(req,url.pathname):{};parsingBody=false;
     if(nativeOwned&&req.method==='POST'&&url.pathname==='/api/auth/setup'){
       const submitted=typeof parsed.setupToken==='string'?parsed.setupToken:'';
       if(!/^[a-f0-9]{64}$/.test(submitted)||!crypto.timingSafeEqual(Buffer.from(submitted),Buffer.from(nativeSetupToken)))reject(403,'首次校方初始化必须在班镜原生窗口内进行。','SETUP_AUTH_REQUIRED');
       delete parsed.setupToken;
     }
-    if(url.pathname.startsWith('/api/auth/')){const a=await serialize(()=>{const fresh=auth.session(req);verifyExpectedActor(req,fresh);return auth.handle(req,res,fresh,url,parsed)},Number(req.headers['content-length'])||0);return json(res,200,a);}
+    if(url.pathname.startsWith('/api/auth/')){const a=await serialize(()=>{const fresh=auth.session(req);verifyExpectedActor(req,fresh);return auth.handle(req,res,fresh,url,parsed)},(req.classlensBodyBytes||0));return json(res,200,a);}
     // Revalidate the session after awaiting a request body: an administrator may have revoked it while upload was in flight.
     user=auth.session(req);verifyExpectedActor(req,user);
     if(!user)return fail(res,401,'请登录后继续。','AUTH_REQUIRED');
     if(url.pathname.startsWith('/api/ai/')){const handled=await ai.handle(req,res,user,url,parsed);if(handled)return;if(!res.headersSent)return fail(res,404,'找不到模型服务接口。','NOT_FOUND');return;}
     if(mutation&&url.pathname.startsWith('/api/rbac/users'))return fail(res,403,'请通过账号管理修改账号权限。','ACCOUNT_ROUTE_REQUIRED');
-    const result=await serialize(()=>{const fresh=auth.session(req);verifyExpectedActor(req,fresh);if(!fresh)reject(401,'请重新登录。','AUTH_REQUIRED');return business.route(req.method,url.pathname+url.search,parsed,fresh)},Number(req.headers['content-length'])||0);
+    const result=await serialize(()=>{const fresh=auth.session(req);verifyExpectedActor(req,fresh);if(!fresh)reject(401,'请重新登录。','AUTH_REQUIRED');return business.route(req.method,url.pathname+url.search,parsed,fresh)},(req.classlensBodyBytes||0));
     if(!result)return fail(res,404,'找不到此功能接口。','NOT_FOUND');
     const status=Number(result.status||200);
     if(Buffer.isBuffer(result.body)||result.body instanceof Uint8Array){
@@ -147,6 +160,7 @@ const server=http.createServer(async(req,res)=>{
     return json(res,status,result.body,result.headers);
   }catch(e){
     if(res.headersSent){if(!res.writableEnded)res.end();return;}
+    if(parsingBody){res.setHeader('Connection','close');await drainRejectedBody(req);}
     const status=Number(e.status||e.statusCode)||500,code=typeof e.code==='string'?e.code.slice(0,50):'SERVER_ERROR';
     log('REQUEST_ERROR',{user_id:user?.user_id,status,code});
     if(status>=500){console.error('请求处理失败',code);return fail(res,500,'服务暂时无法完成操作，请重试。','SERVER_ERROR');}

@@ -11,6 +11,7 @@ function username(raw){const v=text(raw,100).normalize('NFKC').toLowerCase();if(
 function password(raw,confirmation,userName=''){
  if(typeof raw!=='string'||Array.from(raw).length<3||raw.length>256||!raw.trim())err(400,'请设置至少 3 个字符、且不超过 256 位的密码。学校生产使用建议至少 12 字符。','INVALID_PASSWORD');
  if(raw!==confirmation)err(400,'两次输入的新密码不一致。','PASSWORD_MISMATCH');
+ if(!raw.isWellFormed()||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(raw))err(400,'密码不能包含无效字符或控制字符。','INVALID_PASSWORD');
  const normalized=raw.normalize('NFKC').toLowerCase().trim(), compact=normalized.replace(/[\s\p{P}\p{S}]/gu,'');
  const common=/^(?:password|passw0rd|p@ssw0rd|qwerty|qwertyuiop|admin|administrator|classlens|letmein|welcome|iloveyou|abc123|123456|111111|changeme|default|passwordpassword)(?:[\d\p{P}\p{S}])*$/u;
  const userCompact=String(userName||'').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,''),userBase=userCompact.replace(/\d+$/,'');
@@ -22,6 +23,7 @@ function password(raw,confirmation,userName=''){
    err(400,'该密码过于常见、重复或容易猜测。请更换密码，建议使用至少 12 字符的长口令。','WEAK_PASSWORD');
  return raw;
 }
+function verifyInput(raw){const valid=typeof raw==='string'&&raw.length<=256&&raw.isWellFormed();return {valid,value:valid?raw:''}}
 function derive(p,salt){return crypto.scryptSync(p,salt,64,{N:32768,r:8,p:1,maxmem:128*1024*1024});}
 function deriveAsync(p,salt){return new Promise((resolve,reject)=>crypto.scrypt(p,salt,64,{N:32768,r:8,p:1,maxmem:128*1024*1024},(e,k)=>e?reject(e):resolve(k)));}
 async function material(p){const salt=crypto.randomBytes(16);return {salt,hash:await deriveAsync(p,salt)}}
@@ -48,7 +50,7 @@ function createAuth({db,business,log,preferences}){
   if(role==='school_admin')return {...user,role_name:roles[role],active_role_label:roles[role],allowed_classes:['*'],allowed_subjects:['*'],allowed_grades:[],status:a.status,scope_revision:a.updated_at};
   const actual=new Set(actualClassNames()),realSubjects=new Set(actualSubjects());let classes=list(user.allowed_classes,10000).filter(c=>c!=='*'&&c!=='ALL'&&actual.has(c));
   const gm=groupMap();
-  if(role==='grade_lead'&&a.strict_scope)classes=classes.filter(c=>Array.isArray(user.allowed_grades)&&user.allowed_grades.includes(gm.get(c)));
+  if(a.strict_scope)classes=classes.filter(c=>gm.has(c)&&Array.isArray(user.allowed_grades)&&user.allowed_grades.includes(gm.get(c)));
   const storedSubs=list(user.allowed_subjects,1000),wideRole=role==='grade_lead'||role==='homeroom_teacher';const subs=wideRole&&storedSubs.includes('*')?['*']:storedSubs.filter(s=>realSubjects.has(s));
   const gs=role==='grade_lead'&&a.strict_scope?list(user.allowed_grades):distinct(classes.map(c=>gm.get(c)).filter(Boolean));
   return {...user,role_name:roles[role],active_role_label:roles[role],allowed_classes:classes,allowed_subjects:subs,allowed_grades:gs,status:a.status,scope_revision:a.updated_at};
@@ -69,7 +71,7 @@ function createAuth({db,business,log,preferences}){
  function requireRoot(user){if(user?.role_code!=='school_admin')err(403,'此操作仅限校方管理员。','FORBIDDEN')}
  function manageable(actor,target){
   if(!actor||!target||actor.user_id===target.user_id||!rank[actor.role_code]||!rank[target.role_code]||rank[actor.role_code]<=rank[target.role_code])return false;
-  if(actor.role_code==='school_admin')return target.role_code==='grade_lead';
+  if(actor.role_code==='school_admin'){const grouped=groupMap(),grants=list(target.allowed_grades);return target.role_code==='grade_lead'||!!access(target.user_id)?.strict_scope&&list(target.allowed_classes,10000).some(c=>!grouped.has(c)||!grants.includes(grouped.get(c)))}
   if(actor.role_code!=='grade_lead'&&actor.role_code!=='homeroom_teacher')return false;
   if(actor.role_code==='homeroom_teacher'&&!['subject_teacher','teacher'].includes(target.role_code))return false;
   const rawClasses=list(target.allowed_classes,10000);
@@ -143,20 +145,22 @@ function createAuth({db,business,log,preferences}){
    log('AUTH_REGISTER',{user_id:id,status:201});return {ok:true,status:'pending',user_id:id};
   }
   if(m==='POST'&&p==='/api/auth/login'){
-   const raw=text(b.username,100).normalize('NFKC').toLowerCase(),pw=typeof b.password==='string'?b.password.slice(0,256):'';
+   const raw=text(b.username,100).normalize('NFKC').toLowerCase(),input=verifyInput(b.password);
    const identity=digest('user:'+raw),source='ip:'+digest(req.socket.remoteAddress||'local');
-   if(attempts(identity)>=MAX_FAILURES||attempts(source)>=MAX_FAILURES*4)err(429,'尝试次数过多，请 10 分钟后重试。','RATE_LIMIT');
+   if(attempts(identity)>=MAX_FAILURES)err(429,'尝试次数过多，请 10 分钟后重试。','RATE_LIMIT');
+   const sourceLimited=attempts(source)>=MAX_FAILURES*4;
    const row=q('SELECT * FROM account_credentials WHERE username=?').get(raw);
    q('DELETE FROM login_attempts WHERE expires_at<=?').run(Date.now());
-   const candidate=await deriveAsync(pw,row?Buffer.from(row.salt):dummySalt),expected=row?Buffer.from(row.password_hash):fakeHash;
-   if(!row||!crypto.timingSafeEqual(candidate,expected)||!publicUser(row.user_id)){fail(identity);fail(source);log('AUTH_FAILED',{status:401});err(401,'用户名或密码不正确。','BAD_CREDENTIALS')}
+   const candidate=await deriveAsync(input.value,row?Buffer.from(row.salt):dummySalt),expected=row?Buffer.from(row.password_hash):fakeHash;
+   if(!row||!input.valid||!crypto.timingSafeEqual(candidate,expected)||!publicUser(row.user_id)){if(sourceLimited){if(row)fail(identity);err(429,'尝试次数过多，请 10 分钟后重试。','RATE_LIMIT')}fail(identity);fail(source);log('AUTH_FAILED',{status:401});err(401,'用户名或密码不正确。','BAD_CREDENTIALS')}
    const a=access(row.user_id);
    if(!a||row.disabled||a.status!=='enabled'){
     const code=a?.status==='pending'?'ACCOUNT_PENDING':a?.status==='rejected'?'ACCOUNT_REJECTED':'ACCOUNT_DISABLED';
-    const msg=a?.status==='pending'?'账号正在等待上级审核，审核通过前无法登录。':a?.status==='rejected'?'账号申请未通过，请联系上级管理员。':'账号已停用，请联系上级管理员。';
+    const msg=!a?'账号授权记录不完整，请联系维护人员恢复一致备份。':a?.status==='pending'?'账号正在等待上级审核，审核通过前无法登录。':a?.status==='rejected'?'账号申请未通过，请联系上级管理员。':'账号已停用，请联系上级管理员。';
     log('AUTH_BLOCKED',{user_id:row.user_id,status:403,code});err(403,msg,code);
    }
-   q('DELETE FROM login_attempts WHERE identity IN (?,?)').run(identity,source);
+   // A valid login to one account must not reset failures against other accounts from this source.
+   q('DELETE FROM login_attempts WHERE identity=?').run(identity);
    createSession(row.user_id,res,req);log('AUTH_LOGIN',{user_id:row.user_id,status:200});return {ok:true,user:publicUser(row.user_id)};
   }
   if(!user)err(401,'请登录后继续。','AUTH_REQUIRED');
@@ -166,7 +170,8 @@ function createAuth({db,business,log,preferences}){
   if(m==='POST'&&p==='/api/auth/password'){
    const key=digest('password:'+user.user_id);if(attempts(key)>=MAX_FAILURES)err(429,'尝试次数过多，请 10 分钟后重试。','RATE_LIMIT');
    const row=q('SELECT * FROM account_credentials WHERE user_id=?').get(user.user_id);
-   if(!row||!crypto.timingSafeEqual(await deriveAsync(typeof b.currentPassword==='string'?b.currentPassword.slice(0,256):'',Buffer.from(row.salt)),Buffer.from(row.password_hash))){fail(key);err(400,'当前密码不正确。','BAD_CREDENTIALS')}
+   const input=verifyInput(b.currentPassword),candidate=await deriveAsync(input.value,row?Buffer.from(row.salt):dummySalt),expected=row?Buffer.from(row.password_hash):fakeHash;
+   if(!row||!input.valid||!crypto.timingSafeEqual(candidate,expected)){fail(key);err(400,'当前密码不正确。','BAD_CREDENTIALS')}
    q('DELETE FROM login_attempts WHERE identity=?').run(key);const hashed=await material(password(b.newPassword,b.confirmPassword,row.username));
    transaction(()=>{if(!session(req))err(401,'请重新登录。','AUTH_REQUIRED');q('UPDATE account_credentials SET salt=?,password_hash=? WHERE user_id=?').run(hashed.salt,hashed.hash,user.user_id);revoke(user.user_id);audit(user,user,'PASSWORD_CHANGE')});
    createSession(user.user_id,res,req);log('AUTH_PASSWORD_CHANGED',{user_id:user.user_id,status:200});return {ok:true};
@@ -195,7 +200,8 @@ function createAuth({db,business,log,preferences}){
   const match=p.match(/^\/api\/auth\/users\/([0-9a-f-]{36})$/);
   if(match&&(m==='PUT'||m==='DELETE')){
    const id=match[1],row=q('SELECT * FROM account_credentials WHERE user_id=?').get(id),old=rawUser(id),a=access(id);
-   if(!row||!old||!a)err(404,'找不到此账号。','NOT_FOUND');requireManage(user,old);
+   if(!row||!old||!a){if(user.role_code==='school_admin')err(404,'找不到此账号。','NOT_FOUND');err(403,'只能管理授权范围内的下级账号。','FORBIDDEN')}requireManage(user,old);
+   if(user.role_code==='school_admin'&&old.role_code!=='grade_lead'&&(m!=='DELETE'&&(!(b.status==='disabled'||b.disabled===true)||Object.keys(b).some(k=>!['status','disabled','approval_reason'].includes(k)))))err(403,'校方仅可停用失去年级归属的下级账号，其他操作由新归属上级办理。','FORBIDDEN');
    if(b.role_code&&b.role_code!==old.role_code)err(403,'不得通过修改账号提升或变更身份。','ROLE_IMMUTABLE');
    const requestedStatus=m==='DELETE'?'disabled':b.status||(typeof b.disabled==='boolean'?(b.disabled?'disabled':'enabled'):a.status);
    if(!['enabled','pending','rejected','disabled'].includes(requestedStatus)||requestedStatus==='pending'&&a.status!=='pending')err(400,'账号状态变更无效。','INVALID_STATUS');
@@ -226,9 +232,19 @@ function createAuth({db,business,log,preferences}){
    log('AUTH_ACCOUNT_UPDATE',{user_id:user.user_id,status:200});return {ok:true,user:safeAccount(q('SELECT user_id,username,disabled FROM account_credentials WHERE user_id=?').get(id),user)};
   }
   if(p==='/api/auth/audit'&&m==='GET'){
-   const rows=q('SELECT * FROM auth_audit ORDER BY id DESC LIMIT 10000').all().map(r=>({...r,classes:JSON.parse(r.classes),grades:JSON.parse(r.grades),subjects:JSON.parse(r.subjects)}));
-   const records=rows.filter(r=>user.role_code==='school_admin'||r.actor_id===user.user_id||r.target_id===user.user_id||manageable(user,{user_id:r.target_id,role_code:r.target_role,allowed_classes:r.classes}));
-   return {records:records.slice(0,1000)};
+   let rows;
+   if(user.role_code==='school_admin')rows=q('SELECT * FROM auth_audit ORDER BY id DESC LIMIT 1000').all();
+   else{
+    // Scope before LIMIT: unrelated school-wide activity must not crowd out a user's own or authorized audit history.
+    rows=q('SELECT * FROM auth_audit WHERE actor_id=? OR target_id=? ORDER BY id DESC LIMIT 1000').all(user.user_id,user.user_id);
+    const lower=user.role_code==='grade_lead'?['homeroom_teacher','subject_teacher','teacher']:user.role_code==='homeroom_teacher'?['subject_teacher','teacher']:[];
+    if(lower.length&&user.allowed_classes.length){
+     const scoped=q("SELECT * FROM auth_audit WHERE target_id IS NOT NULL AND target_role IN (SELECT value FROM json_each(?)) AND json_array_length(classes)>0 AND NOT EXISTS(SELECT 1 FROM json_each(classes) AS item WHERE item.value IN ('*','ALL') OR item.value NOT IN (SELECT value FROM json_each(?))) AND (?=1 OR (json_array_length(subjects)>0 AND NOT EXISTS(SELECT 1 FROM json_each(subjects) AS item WHERE item.value NOT IN (SELECT value FROM json_each(?))))) ORDER BY id DESC LIMIT 1000").all(JSON.stringify(lower),JSON.stringify(user.allowed_classes),user.allowed_subjects.includes('*')?1:0,JSON.stringify(user.allowed_subjects));
+     rows=[...new Map([...rows,...scoped].map(r=>[r.id,r])).values()].sort((a,b)=>b.id-a.id).slice(0,1000);
+    }
+   }
+   const records=rows.map(r=>({...r,classes:JSON.parse(r.classes),grades:JSON.parse(r.grades),subjects:JSON.parse(r.subjects)})).filter(r=>user.role_code==='school_admin'||r.actor_id===user.user_id||r.target_id===user.user_id||manageable(user,{user_id:r.target_id,role_code:r.target_role,allowed_classes:r.classes,allowed_subjects:r.subjects}));
+   return {records};
   }
   err(404,'找不到此账号接口。','NOT_FOUND');
  }

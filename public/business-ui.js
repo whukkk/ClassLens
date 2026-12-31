@@ -5,11 +5,13 @@ let authenticatedActor=null,sessionBroadcast=null,sessionCheckNow=null;
 try{sessionBroadcast=new BroadcastChannel('classlens-session');sessionBroadcast.onmessage=e=>{if(e.data?.event==='changed'&&authenticatedActor)sessionCheckNow?.()}}catch{}
 function announceSessionChange(){try{sessionBroadcast?.postMessage({event:'changed'})}catch{}}
 const raw=async(url,opts={})=>{
+ if(sessionInvalidated){const e=Error('当前登录已失效，请重新登录。');e.status=401;throw e}
  const headers=new Headers(opts.headers||{});let body=opts.body;try{const target=new URL(url,location.href);if(authenticatedActor&&target.origin===location.origin&&target.pathname.startsWith('/api/')&&!['/api/auth/setup','/api/auth/login','/api/auth/register'].includes(target.pathname))headers.set('X-ClassLens-Actor',authenticatedActor)}catch{}
  if(body&&typeof body==='object'&&!(body instanceof FormData)&&!(body instanceof Blob)&&!(body instanceof ArrayBuffer)){headers.set('Content-Type','application/json');body=JSON.stringify(body)}
- const res=await fetch(url,{...opts,body,headers,credentials:'same-origin',cache:'no-store'});
+ const {rawResponse,...fetchOptions}=opts;
+ const res=await fetch(url,{...fetchOptions,body,headers,credentials:'same-origin',cache:'no-store'});
  if(!res.ok){let msg='操作未完成（'+res.status+'）',code='';try{const j=await res.json();msg=j.error||j.message||msg;code=j.code||''}catch{}const e=new Error(msg);e.status=res.status;e.code=code;if(code==='EXPECTED_ACCOUNT_MISMATCH'&&document.body.classList.contains('cl-authenticated'))invalidateSession();throw e}
- return (res.headers.get('content-type')||'').includes('application/json')?res.json():res;
+ return rawResponse?res:(res.headers.get('content-type')||'').includes('application/json')?res.json():res;
 };
 
 // Account preferences are authoritative on the authenticated service, never inherited from the previous browser user.
@@ -200,9 +202,19 @@ function invalidateSession(){
  preferenceState.reset();authenticatedActor=null;sessionCheckNow=null;
  document.body.classList.remove('cl-authenticated');
  // Remove displayed sensitive records immediately; fresh load discards all in-memory state.
- for(const sel of ['#page-root','#sidebar','.topbar'])document.querySelectorAll(sel).forEach(e=>e.replaceChildren());
+ for(const sel of ['#page-root','#sidebar','.topbar','#cmd-results','#global-search-results','#v41-tip'])document.querySelectorAll(sel).forEach(e=>e.replaceChildren());
+ window.fluid?.closeCommandPalette();document.getElementById('notif-popover')?.remove();
  document.querySelectorAll('dialog[open]').forEach(d=>{try{d.close()}catch{}d.remove()});
  location.reload()
+}
+async function verifyCurrent(){
+ const actor=authenticatedActor,signature=sessionSignature;
+ if(!actor||sessionInvalidated)throw Error('当前登录已失效，请重新登录。');
+ try{
+  const current=await raw('/api/auth/status');
+  if(actor!==authenticatedActor||signature!==sessionSignature||!current?.authenticated||!current.user||scopeSignature(current.user)!==signature){invalidateSession();throw Error('当前登录或授权已变化，请重新登录。')}
+  return current.user;
+ }catch(e){if(e.status===401||e.code==='EXPECTED_ACCOUNT_MISMATCH')invalidateSession();throw e}
 }
 function startSessionMonitor(user){
  sessionSignature=scopeSignature(user);if(sessionTimer)clearInterval(sessionTimer);
@@ -418,7 +430,7 @@ function changePassword(){
  form.onsubmit=async e=>{e.preventDefault();const err=pair.validate();if(err){msg.textContent=err;return}if(pair.field.value===current.value){msg.textContent='新密码不能与当前密码相同。';return}submit.disabled=true;cancel.disabled=true;msg.textContent='正在保存…';try{await raw('/api/auth/password',{method:'POST',body:{currentPassword:current.value,newPassword:pair.field.value,confirmPassword:pair.repeat.value}});current.value=pair.field.value=pair.repeat.value='';d.close();d.remove();alert('密码已修改，其他设备需重新登录。')}catch(err){msg.textContent=err.message;submit.disabled=false;cancel.disabled=false}};
  document.body.append(d);d.showModal();current.focus();
 }
-window.ClassLensAuth={start,logout,fail,adminAccounts,classes,roster,changePassword};
+window.ClassLensAuth={start,logout,fail,adminAccounts,classes,roster,changePassword,actorId:()=>authenticatedActor,verifyCurrent,handleApiFailure:(status,code)=>{if(status===401||code==='EXPECTED_ACCOUNT_MISMATCH')invalidateSession()}};
 
 })();
 

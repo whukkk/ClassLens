@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -23,8 +23,8 @@ using Microsoft.Web.WebView2.Core;
 [assembly: AssemblyTitle("ClassLens")]
 [assembly: AssemblyProduct("班镜 ClassLens")]
 [assembly: AssemblyDescription("教师与班主任工作台")]
-[assembly: AssemblyVersion("0.0.3.0")]
-[assembly: AssemblyFileVersion("0.0.3.0")]
+[assembly: AssemblyVersion("0.0.4.0")]
+[assembly: AssemblyFileVersion("0.0.4.0")]
 
 static class Boot {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool SetDllDirectory(string path);
@@ -74,12 +74,64 @@ static class Boot {
         using(var f=new FileStream(report,FileMode.CreateNew,FileAccess.Write,FileShare.None))
         using(var w=new StreamWriter(f,new UTF8Encoding(false)))w.Write(new JavaScriptSerializer().Serialize(value));
     }
+    static string RelativePath(string value){
+        string relative=value.Replace('\\','/');
+        foreach(string part in relative.Split('/')){
+            if(String.IsNullOrEmpty(part)||part.EndsWith(".")||part.EndsWith(" ")||
+               part.IndexOfAny(Path.GetInvalidFileNameChars())>=0||
+               Regex.IsMatch(part,@"^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)",RegexOptions.IgnoreCase))
+               throw new InvalidDataException("应用文件校验路径不正确。");
+        }
+        return relative;
+    }
     static void VerifyPackage(string package){
-        foreach(var rel in new[]{"runtime/node.exe","server/server.cjs","server/schema.sql","server/auth.cjs","server/ai.cjs","server/business.cjs","server/business-legacy.cjs","server/business-store.cjs","server/database.cjs","public/index.html","public/business-ui.js","public/ai-ui.js","public/ai-ui.css","licenses/Node-v22.22.0-LICENSE.txt","licenses/WebView2-SDK-LICENSE.txt","licenses/WebView2-SDK-NOTICE.txt","prerequisites/MicrosoftEdgeWebview2Setup.exe"}){
-            string file=CheckedPath(Path.Combine(package,rel));
-            if(!File.Exists(file)||new FileInfo(file).Length==0)throw new FileNotFoundException("应用目录不完整，请重新解压完整发行包。");
+        // The installer verifies the whole archive. The portable/installed launcher
+        // also verifies executable runtime assets before starting Node or WebView2.
+        // This detects accidental corruption; it does not replace digital signing
+        // or the externally published ZIP checksum.
+        string manifest=CheckedPath(Path.Combine(package,"SHA256SUMS.txt"));
+        if(!File.Exists(manifest))throw new FileNotFoundException("应用目录缺少校验清单，请重新解压完整发行包。");
+        var entries=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+        foreach(string line in File.ReadAllLines(manifest,Encoding.UTF8)){
+            var match=Regex.Match(line,@"^([0-9a-fA-F]{64})  (.+)$");
+            if(!match.Success)throw new InvalidDataException("应用文件校验清单不正确。");
+            string rel=RelativePath(match.Groups[2].Value);
+            if(rel.StartsWith("/")||rel.Contains(":")||Regex.IsMatch(rel,@"(^|/)\.\.?(/|$)")||
+               rel.Equals("SHA256SUMS.txt",StringComparison.OrdinalIgnoreCase)||entries.ContainsKey(rel))throw new InvalidDataException("应用文件校验路径不正确。");
+            entries.Add(rel,match.Groups[1].Value);
+        }
+        foreach(var rel in new[]{"ClassLens.exe","runtime/node.exe","server/server.cjs","server/schema.sql","server/auth.cjs","server/preferences.cjs","server/ai.cjs","server/ai-office.cjs","server/ai-tools.cjs","server/business.cjs","server/business-legacy.cjs","server/business-store.cjs","server/database.cjs","server/report-ooxml.cjs","public/index.html","public/business-ui.js","public/ai-ui.js","public/ai-ui.css","public/classlens-glass.js","public/classlens-glass.css","public/auth-ui.css","public/auth-campus.svg","public/grade-glass.css","public/legacy-content-cards.css","licenses/Node-v22.22.0-LICENSE.txt","licenses/WebView2-SDK-LICENSE.txt","licenses/WebView2-SDK-NOTICE.txt","prerequisites/MicrosoftEdgeWebview2Setup.exe"}){
+            if(!entries.ContainsKey(rel))throw new FileNotFoundException("应用目录不完整，请重新解压完整发行包。");
+        }
+        // Runtime directories must not contain unlisted files: Node can resolve an
+        // unexpected package.json or module even if all listed files still hash correctly.
+        foreach(var dir in new[]{"runtime","server","public","licenses","prerequisites"}){
+            var pending=new Stack<string>();pending.Push(CheckedPath(Path.Combine(package,dir)));
+            while(pending.Count>0){
+                string current=CheckedPath(pending.Pop());
+                foreach(string child in Directory.EnumerateFileSystemEntries(current)){
+                    string actual=CheckedPath(child);
+                    if(Directory.Exists(actual)){pending.Push(actual);continue;}
+                    string relative=actual.Substring(package.TrimEnd('\\').Length+1).Replace('\\','/');
+                    if(!entries.ContainsKey(relative))throw new InvalidDataException("应用目录存在未校验的运行文件，请重新解压完整发行包。");
+                }
+            }
+        }
+        foreach(var entry in entries){
+            string rel=entry.Key;
+            if(!(rel.Equals("ClassLens.exe",StringComparison.OrdinalIgnoreCase)||rel.StartsWith("runtime/",StringComparison.OrdinalIgnoreCase)||
+              rel.StartsWith("server/",StringComparison.OrdinalIgnoreCase)||rel.StartsWith("public/",StringComparison.OrdinalIgnoreCase)||
+              rel.StartsWith("prerequisites/",StringComparison.OrdinalIgnoreCase)||rel.StartsWith("licenses/",StringComparison.OrdinalIgnoreCase)))continue;
+            string file=CheckedPath(Path.Combine(package,rel.Replace('/','\\')));
+            if(!file.StartsWith(package.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)||!File.Exists(file)||new FileInfo(file).Length==0)
+              throw new FileNotFoundException("应用文件不完整，请重新解压完整发行包。");
+            using(var input=File.OpenRead(file))using(var sha=SHA256.Create()){
+                string actual=BitConverter.ToString(sha.ComputeHash(input)).Replace("-","");
+                if(!String.Equals(actual,entry.Value,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("应用文件校验失败，请重新下载安装包。");
+            }
         }
     }
+
     static string Hash(byte[] b) { using(var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(b)).Replace("-",""); }
     static byte[] Resource(string name) { using(var input=Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
         if(input==null)throw new InvalidOperationException("缺少应用组件："+name);
@@ -102,6 +154,9 @@ static class Boot {
         return root;
     }
     public static string RecoveryText(Exception error) {
+        if(error is BackendStartupException)return error.Message;
+        if(error is InvalidDataException)
+            return "班镜的应用文件或启动信息校验失败。请重新下载安装包并完整解压，不要覆盖或删除原数据目录。";
         if(error is UnauthorizedAccessException||error is System.Security.SecurityException)
             return "班镜无法读取或保护本机数据。请使用原 Windows 用户账户启动，并确认应用及数据目录的访问权限。请勿删除原数据目录。";
         if(error is FileNotFoundException||error is DirectoryNotFoundException)
@@ -136,8 +191,8 @@ static class Boot {
             if(!Directory.Exists(baseDir))throw new DirectoryNotFoundException("找不到本机应用数据目录。");
             string root=windowQa?qaRoot:Path.Combine(baseDir,smoke?"ClassLensV5Smoke-"+Guid.NewGuid().ToString("N"):"ClassLensV5");
             EnsurePrivateRoot(root);
-            foreach(var rel in new[]{"classlens.sqlite3","classlens.sqlite3-wal","classlens.sqlite3-shm","ai.sqlite3","ai.sqlite3-wal","ai.sqlite3-shm","events.sqlite3","events.sqlite3-wal","events.sqlite3-shm","server.lock",".classlens-managed","model-master-key.dpapi","model-master-key","launch","WebView2","desktop-0.0.3"})CheckedPath(Path.Combine(root,rel));
-            string release=Path.Combine(root,"desktop-0.0.3");
+            foreach(var rel in new[]{"classlens.sqlite3","classlens.sqlite3-wal","classlens.sqlite3-shm","ai.sqlite3","ai.sqlite3-wal","ai.sqlite3-shm","events.sqlite3","events.sqlite3-wal","events.sqlite3-shm","server.lock","server-guard.sqlite3","server-guard.sqlite3-journal","server-guard.sqlite3-wal","server-guard.sqlite3-shm",".classlens-managed","model-master-key.dpapi","model-master-key","launch","WebView2","desktop-0.0.4"})CheckedPath(Path.Combine(root,rel));
+            string release=Path.Combine(root,"desktop-0.0.4");
             string bin=Path.Combine(release,"runtime"),assets=Path.Combine(release,"assets"),licenses=Path.Combine(release,"licenses");
             string core=Path.Combine(bin,"Microsoft.Web.WebView2.Core.dll");
             Extract("sdk.core",core);Extract("sdk.loader",Path.Combine(bin,"WebView2Loader.dll"));
@@ -193,10 +248,28 @@ sealed class ChildJob : IDisposable {
     public bool Active {get{return handle!=IntPtr.Zero;}}
     public void Dispose(){if(handle!=IntPtr.Zero){CloseHandle(handle);handle=IntPtr.Zero;}}
 }
+// Only fixed, known diagnostic strings can reach the UI; raw stderr is never
+// displayed or written to disk, because upstream errors may include paths/secrets.
+sealed class BackendStartupException : Exception {
+    public BackendStartupException(string message):base(message){}
+}
 sealed class Backend : IDisposable {
     readonly string package,root;
     readonly CancellationTokenSource cts=new CancellationTokenSource();
     string readyFile;
+    string startupHint;
+    volatile bool stderrClosed;
+    public static string StartupHint(string line){
+        if(String.IsNullOrEmpty(line)||!Regex.IsMatch(line,@"^\s*(?:Error|[A-Za-z]+Error):\s"))return null; // Ignore Node source/stack lines with multiple possible messages.
+        if(line.Contains("此数据目录已有运行中的班镜服务"))return "本机数据正在被其他班镜服务使用。请先正常关闭原窗口，再重新启动。";
+        if(line.Contains("数据目录锁无效"))return "本机数据目录锁异常。仅在维护人员确认所有班镜窗口及后台服务完全退出后，将数据目录内 server.lock 重命名为 server.lock.bak 再重试；勿删除数据库或密钥文件。";
+        if(line.Contains("模型主密钥缺失"))return "本机数据的模型主密钥缺失。请恢复完整的原账户数据备份，勿重新初始化或删除数据。";
+        if(line.Contains("无法解锁本机模型密钥")||line.Contains("模型主密钥长度无效")||line.Contains("模型主密钥文件权限"))return "无法读取或解锁本机模型密钥。请使用原 Windows 账户启动，或联系维护人员恢复原密钥。";
+        if(line.Contains("数据由更高版本班镜创建"))return "本机数据由更高版本班镜创建。请使用相应的新版本；勿直接降级打开。";
+        if(line.Contains("账号授权表缺失"))return "本机账号授权数据不完整。请恢复一致的完整数据库备份并联系维护人员。";
+        if(line.Contains("数据目录的访问权限")||line.Contains("升级备份访问权限")||line.Contains("数据目录权限"))return "本机数据目录访问权限无法验证。请使用原 Windows 账户，不要强制修改权限，联系维护人员。";
+        return null;
+    }
     Process child; ChildJob job;
     public Uri Origin{get;private set;}
     public bool Disposing{get;private set;}
@@ -221,12 +294,13 @@ sealed class Backend : IDisposable {
       string run=Boot.CheckedPath(Path.Combine(root,"launch"));Directory.CreateDirectory(run);Boot.CheckedPath(run);
       readyFile=Path.Combine(run,"ready-"+Guid.NewGuid().ToString("N")+".json");
       var psi=new ProcessStartInfo(exe,"--no-warnings "+Quote(script)+" --data-dir "+Quote(root)+" --parent-owned --port 0 --ready-file "+Quote(readyFile)){
-        WorkingDirectory=package,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+        WorkingDirectory=package,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardErrorEncoding=Encoding.UTF8
       };
       // Prevent unrelated user-shell Node options from injecting code into the bundled backend.
       psi.EnvironmentVariables.Remove("NODE_PATH");psi.EnvironmentVariables.Remove("NODE_OPTIONS");psi.EnvironmentVariables.Remove("NODE_TLS_REJECT_UNAUTHORIZED");psi.EnvironmentVariables["CLASSLENS_SETUP_TOKEN"]=SetupToken;
       child=new Process(){StartInfo=psi,EnableRaisingEvents=true};
-      child.OutputDataReceived+=(s,e)=>{};child.ErrorDataReceived+=(s,e)=>{};
+      child.OutputDataReceived+=(s,e)=>{};
+      child.ErrorDataReceived+=(s,e)=>{if(e.Data==null){stderrClosed=true;return;}string hint=StartupHint(e.Data);if(hint!=null)Interlocked.CompareExchange(ref startupHint,hint,null);};
       child.Exited+=(s,e)=>{if(!Disposing){var handler=Exited;if(handler!=null)handler();}};
       job=new ChildJob();
       if(!job.Active)throw new InvalidOperationException("无法建立后台服务的生命周期保护，请关闭后重试。");
@@ -236,7 +310,10 @@ sealed class Backend : IDisposable {
       child.BeginOutputReadLine();child.BeginErrorReadLine();
       var limit=DateTime.UtcNow.AddSeconds(45);
       while(DateTime.UtcNow<limit&&!cts.IsCancellationRequested) {
-        if(child.HasExited)throw new InvalidOperationException("后台服务已退出，请检查发行包是否完整。");
+        if(child.HasExited){
+          for(int i=0;i<25&&!stderrClosed;i++)await Task.Delay(20); // bounded stderr flush
+          throw new BackendStartupException(Volatile.Read(ref startupHint)??"本机后台服务提前退出。请先确认数据目录权限和旧版是否已正常关闭，再联系维护人员。请勿删除原数据。");
+        }
         if(File.Exists(readyFile)) {
           try {
             var data=(Dictionary<string,object>)new JavaScriptSerializer().DeserializeObject(File.ReadAllText(readyFile));
@@ -253,7 +330,7 @@ sealed class Backend : IDisposable {
     }
     public void Dispose(){
       if(Disposing)return;Disposing=true;cts.Cancel();
-      if(child!=null){try{if(!child.HasExited){child.StandardInput.WriteLine("shutdown");child.StandardInput.Flush();child.StandardInput.Close();if(!child.WaitForExit(3000)){child.Kill();child.WaitForExit(3000);}}}catch{try{if(!child.HasExited)child.Kill();}catch{}}}
+      if(child!=null){try{if(!child.HasExited){child.StandardInput.WriteLine("shutdown");child.StandardInput.Flush();child.StandardInput.Close();if(!child.WaitForExit(5500)){child.Kill();child.WaitForExit(3000);}}}catch{try{if(!child.HasExited)child.Kill();}catch{}}}
       if(job!=null)job.Dispose();if(child!=null)child.Dispose();
       if(!String.IsNullOrEmpty(readyFile)){try{if(File.Exists(readyFile))File.Delete(readyFile);}catch{}}
       cts.Dispose();
@@ -336,8 +413,24 @@ sealed class WorkbenchContext : ApplicationContext {
     }
     bool IsLocalBlob(string uri){return !String.IsNullOrEmpty(uri)&&uri.StartsWith("blob:"+backend.Origin.GetLeftPart(UriPartial.Authority)+"/",StringComparison.OrdinalIgnoreCase);}
     bool IsLocalReport(string uri){return String.IsNullOrEmpty(uri)||uri=="about:blank"||IsLocalBlob(uri)||IsLocal(uri);}
-    bool IsExternalSearch(string uri){Uri u;return Uri.TryCreate(uri,UriKind.Absolute,out u)&&u.Scheme=="https"&&u.Host=="www.baidu.com"&&u.AbsolutePath=="/s"&&String.IsNullOrEmpty(u.UserInfo)&&u.Query.Contains("wd=");}
-    void LaunchSearch(string uri){if(!IsExternalSearch(uri))return;try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true});}catch{}}
+    bool IsExternalSearch(string uri){Uri u;return Uri.TryCreate(uri,UriKind.Absolute,out u)&&u.Scheme=="https"&&u.Host=="www.baidu.com"&&u.IsDefaultPort&&u.AbsolutePath=="/s"&&String.IsNullOrEmpty(u.UserInfo)&&u.Query.Contains("wd=");}
+    static bool IsSafeExternalHttps(string uri, out Uri result){
+        return Uri.TryCreate(uri,UriKind.Absolute,out result)&&result.Scheme=="https"&&
+            !String.IsNullOrEmpty(result.Host)&&String.IsNullOrEmpty(result.UserInfo)&&
+            !result.IsLoopback&&result.HostNameType!=UriHostNameType.Unknown;
+    }
+    void LaunchExternal(string uri){
+        Uri u;
+        if(!IsSafeExternalHttps(uri,out u)){
+            if(!smoke&&Uri.TryCreate(uri,UriKind.Absolute,out u)&&u.Scheme=="http")
+                MessageBox.Show(main,"此链接使用不安全的 HTTP 地址，已阻止。请向资源提供者索取 HTTPS 地址。","班镜 ClassLens",MessageBoxButtons.OK,MessageBoxIcon.Information);
+            return;
+        }
+        if(smoke)return;
+        if(!IsExternalSearch(uri)&&MessageBox.Show(main,"将在系统浏览器打开外部网站：\n"+u.IdnHost+"\n请确认来源可信。是否继续？","打开外部链接",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        try{Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});}
+        catch{MessageBox.Show(main,"无法打开系统浏览器。请检查默认浏览器设置。","班镜 ClassLens",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+    }
     void ScheduleHostFailure(){
       if(shuttingDown||hostFailureShown||main==null||main.IsDisposed)return;hostFailureShown=true;
       try{main.BeginInvoke(new Action(()=>{
@@ -361,12 +454,12 @@ sealed class WorkbenchContext : ApplicationContext {
         core.Settings.AreDefaultContextMenusEnabled=true;
         core.NavigationStarting+=(s,e)=>{
             bool allowed=reportWindow?IsLocalReport(e.Uri):IsLocal(e.Uri);
-            if(!allowed){e.Cancel=true;if(e.IsUserInitiated&&IsExternalSearch(e.Uri))LaunchSearch(e.Uri);}
+            if(!allowed){e.Cancel=true;if(e.IsUserInitiated&&!e.IsRedirected)LaunchExternal(e.Uri);}
         };
         core.PermissionRequested+=(s,e)=>{e.State=CoreWebView2PermissionState.Deny;};
         if(!reportWindow)core.ProcessFailed+=(s,e)=>{if(!shuttingDown)ScheduleHostFailure();};
         core.NewWindowRequested+=async (s,e)=>{
-            if(e.IsUserInitiated&&IsExternalSearch(e.Uri)){e.Handled=true;LaunchSearch(e.Uri);return;}
+            if(e.IsUserInitiated&&!IsLocalReport(e.Uri)){e.Handled=true;LaunchExternal(e.Uri);return;}
             if(reportWindow||!IsLocalReport(e.Uri)){e.Handled=true;return;}
             var defer=e.GetDeferral();Form child=null;CoreWebView2Controller c=null;
             try{
