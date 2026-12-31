@@ -1,0 +1,143 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn}=require('node:child_process');const {DatabaseSync}=require('node:sqlite');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'classlens-rbac-auth-')),migrationDir=fs.mkdtempSync(path.join(os.tmpdir(),'classlens-rbac-migration-'));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const password='星河课堂 '+crypto.randomBytes(10).toString('hex')+' !';
+const pc={password,confirmPassword:password};
+const oldPassword='Legacy10!A';
+let proc,base;
+async function start(server,data){
+ const ready=path.join(data,'ready.json');if(fs.existsSync(ready))fs.unlinkSync(ready);
+ proc=spawn(process.execPath,[server,'--data-dir',data,'--port','0','--ready-file',ready],{stdio:['pipe','ignore','pipe'],windowsHide:true});let logs='';proc.stderr.on('data',d=>logs+=d);
+ for(let i=0;i<200;i++){if(proc.exitCode!==null)throw Error('server exited: '+logs);if(fs.existsSync(ready)){base=JSON.parse(fs.readFileSync(ready)).url;return}await wait(100)}
+ throw Error('ready timeout '+logs)
+}
+async function stop(){if(!proc||proc.exitCode!==null)return;const done=new Promise(r=>proc.once('exit',r));try{proc.stdin.write('shutdown\n')}catch{};await Promise.race([done,wait(3000)]);if(proc.exitCode===null){proc.kill();await done}}
+async function req(method,route,body,cookie){
+ const headers={Origin:base};if(cookie)headers.Cookie=cookie;if(body!==undefined)headers['Content-Type']='application/json';
+ const r=await fetch(base+route,{method,headers,body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(12000)});
+ return {status:r.status,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]};
+}
+async function check(m,r,b,c,status,code){const x=await req(m,r,b,c);assert.equal(x.status,status,JSON.stringify({method:m,route:r,result:x.body}));if(code)assert.equal(x.body.code,code);return x}
+const post=(r,b,c,status=200,code)=>check('POST',r,b,c,status,code);
+const put=(r,b,c,status=200,code)=>check('PUT',r,b,c,status,code);
+const get=(r,c,status=200,code)=>check('GET',r,undefined,c,status,code);
+const login=(username,p=password,status=200,code)=>post('/api/auth/login',{username,password:p},null,status,code);
+const role=(username,role_code,classes=[],subjects=[],grades=[])=>({username,displayName:username,role_code,allowed_classes:classes,allowed_subjects:subjects,allowed_grades:grades,...pc});
+const uurl=id=>'/api/auth/users/'+id;
+let passes=0;
+function pass(name){console.log('PASS '+name);passes++}
+(async()=>{try{
+ await start(path.join(__dirname,'../server/server.cjs'),dir);
+ await post('/api/auth/register',role('blocked','grade_lead',[],[],['七年级']),null,409,'SETUP_REQUIRED');
+ const setup={username:'root_account',displayName:'虚构校方',organization:'验收专用虚构学校',classNames:['七一班','七二班'],gradeName:'七年级',...pc};
+ await post('/api/auth/setup',{...setup,password:'password1234',confirmPassword:'password1234'},null,400,'WEAK_PASSWORD');
+ await post('/api/auth/setup',{...setup,confirmPassword:'not-matching-password'},null,400,'PASSWORD_MISMATCH');
+ const root=(await post('/api/auth/setup',setup)).cookie;assert(root);
+ await post('/api/auth/setup',setup,null,409,'ALREADY_SETUP');
+ assert.equal((await get('/api/auth/registration-options')).body.grades[0].grade_name,'七年级');
+ await post('/api/auth/register',role('fake_root','school_admin'),null,400,'INVALID_ROLE');
+ pass('一次性校方初始化、弱密码/二次确认、注册不能获取校方角色');
+ await post('/api/classes',{name:'八一班'},root);
+ await post('/api/classes',{name:'八二班'},root);
+ await put('/api/auth/grades',{grade_name:'八年级',classes:['八一班','八二班']},root);
+ await put('/api/auth/grades',{grade_name:'七年级',classes:['七一班','八一班']},root,409,'CLASS_ALREADY_GROUPED');
+ const gRequest=await post('/api/auth/register',role('grade7','grade_lead',[],[],['七年级']));
+ assert.equal(gRequest.body.status,'pending');assert(!gRequest.cookie);
+ const gid=gRequest.body.user_id;
+ await login('grade7',password,403,'ACCOUNT_PENDING');
+ await get('/api/bootstrap',null,401);
+ await post('/api/auth/users',role('root_forbidden_teacher','subject_teacher',['七一班'],['数学']),root,403,'FORBIDDEN');
+ await put(uurl(gid),{status:'enabled'},root);
+ const g7=await login('grade7');assert.deepEqual(new Set(g7.body.user.allowed_classes),new Set(['七一班','七二班']));
+ const g8acc=await post('/api/auth/users',role('grade8','grade_lead',[],[],['八年级']),root);
+ const g8=await login('grade8');assert(g8.cookie);
+ pass('真实申请待审、校方仅开通组长、显式年级分组');
+ const cRequest=await post('/api/auth/register',role('class71','homeroom_teacher',['七一班'],['*']));
+ const cid=cRequest.body.user_id;
+ await put(uurl(cid),{status:'enabled'},g8.cookie,403,'FORBIDDEN');
+ await put(uurl(cid),{status:'enabled'},g7.cookie);
+ const c71=await login('class71');assert.deepEqual(c71.body.user.allowed_classes,['七一班']);
+ await post('/api/auth/users',role('badg','grade_lead',[],[],['七年级']),g7.cookie,403,'FORBIDDEN');
+ await post('/api/auth/users',role('badc','homeroom_teacher',['八一班']),g7.cookie,403,'FORBIDDEN');
+ await post('/api/auth/users',role('badc2','homeroom_teacher',['七二班']),c71.cookie,403,'FORBIDDEN');
+ const c8acc=await post('/api/auth/users',role('class81','homeroom_teacher',['八一班']),g8.cookie);
+ const c81=await login('class81');
+ const tRequest=await post('/api/auth/register',role('teacher71','subject_teacher',['七一班'],['数学']));
+ const tid=tRequest.body.user_id;
+ await put(uurl(tid),{status:'enabled'},c81.cookie,403,'FORBIDDEN');
+ await put(uurl(tid),{status:'enabled'},c71.cookie);
+ const t71=await login('teacher71');assert.deepEqual(t71.body.user.allowed_subjects,['数学']);
+ await post('/api/auth/users',role('teacherNo','subject_teacher',['七二班'],['数学']),c71.cookie,403,'FORBIDDEN');
+ await post('/api/auth/users',role('teacherNo2','subject_teacher',['七一班'],['语文']),t71.cookie,403,'FORBIDDEN');
+ await put(uurl(tid),{role_code:'grade_lead'},c71.cookie,403,'ROLE_IMMUTABLE');
+ await put(uurl(tid),{allowed_classes:['七一班','七二班']},c71.cookie,403,'FORBIDDEN');
+ const teacherUsers=(await get('/api/auth/users',t71.cookie)).body.users;
+ assert.equal(teacherUsers.length,1);assert.equal(teacherUsers[0].username,'teacher71');assert.equal(teacherUsers[0].manageable,false);
+ const gradeUsers=(await get('/api/auth/users',g7.cookie)).body.users;
+ assert(gradeUsers.some(u=>u.username==='teacher71'));assert(!gradeUsers.some(u=>u.username==='class81'));
+ pass('上级审核、跨年级/跨班/越级开户/自提权及范围扩大均拒绝');
+ const rejected=(await post('/api/auth/register',role('reject71','subject_teacher',['七一班'],['英语']))).body.user_id;
+ await put(uurl(rejected),{status:'rejected'},c71.cookie,400,'REASON_REQUIRED');
+ await put(uurl(rejected),{status:'rejected',approval_reason:'验收拒绝原因'},c71.cookie);
+ await login('reject71',password,403,'ACCOUNT_REJECTED');
+ const multi=(await post('/api/auth/register',role('multiclass','subject_teacher',['七一班','七二班'],['数学']))).body.user_id;
+ await put(uurl(multi),{status:'enabled'},c71.cookie,403,'FORBIDDEN');
+ await put(uurl(multi),{status:'enabled'},g7.cookie);
+ const oldScope=t71.body.user.scope_revision;
+ await put(uurl(tid),{status:'disabled'},c71.cookie);
+ assert.equal((await get('/api/auth/status',t71.cookie)).body.authenticated,false);
+ await login('teacher71',password,403,'ACCOUNT_DISABLED');
+ await put(uurl(tid),{status:'enabled'},c71.cookie);
+ const active=await login('teacher71');assert(active.body.user.scope_revision>oldScope);
+ pass('驳回理由、跨班目标完整范围、停用即时撤销会话、恢复授权');
+ const newPassword='这是新的足够长的 安全口令 '+crypto.randomBytes(8).toString('hex');
+ await post('/api/auth/password',{currentPassword:password,newPassword:'abc123abc123',confirmPassword:'abc123abc123'},active.cookie,400,'WEAK_PASSWORD');
+ await post('/api/auth/password',{currentPassword:password,newPassword,confirmPassword:'not matched'},active.cookie,400,'PASSWORD_MISMATCH');
+ const pwchange=await post('/api/auth/password',{currentPassword:password,newPassword,confirmPassword:newPassword},active.cookie);
+ assert(pwchange.cookie);assert.equal((await get('/api/auth/status',active.cookie)).body.authenticated,false);
+ await login('teacher71',password,401,'BAD_CREDENTIALS');
+ const tNew=await login('teacher71',newPassword);
+ const ta=(await get('/api/auth/audit',tNew.cookie)).body.records;
+ const ca=(await get('/api/auth/audit',c71.cookie)).body.records;
+ const ga=(await get('/api/auth/audit',g7.cookie)).body.records;
+ const all=(await get('/api/auth/audit',root)).body.records;
+ assert(ta.some(r=>r.action==='PASSWORD_CHANGE'));assert(ta.every(r=>r.actor_id===tid||r.target_id===tid));
+ assert(ca.some(r=>r.action==='ACCOUNT_REJECT'&&r.reason==='验收拒绝原因'));assert(!ca.some(r=>r.target_name==='class81'));
+ assert(!ga.some(r=>r.target_name==='class81'));assert(all.some(r=>r.action==='GRADE_SCOPE_UPDATE'));
+ assert(!JSON.stringify(all).includes(password));assert(!JSON.stringify(all).includes(newPassword));
+ pass('强密码修改与会话撤销、完整账号审计及逐级可见性');
+ await put('/api/auth/grades',{grade_name:'七年级',classes:['七一班']},root);
+ assert.equal((await get('/api/auth/status',g7.cookie)).body.authenticated,false);
+ const narrowed=await login('grade7');assert.deepEqual(narrowed.body.user.allowed_classes,['七一班']);
+ await stop();
+ await start(path.join(__dirname,'../server/server.cjs'),dir);
+ const resumed=await login('teacher71',newPassword);assert.deepEqual(resumed.body.user.allowed_classes,['七一班']);
+ pass('分组变更撤销会话、收窄范围和真实重启持久化');
+ await stop();
+ // Original 5.0.1 executable source, an isolated synthetic business database only.
+ const oldServer=process.env.CLASSLENS_LEGACY_SERVER||path.join(__dirname,'../../ClassLens/server/server.cjs');
+ if(!fs.existsSync(oldServer)){console.log('NOT VERIFIED: legacy 5.0.1 source not supplied; set CLASSLENS_LEGACY_SERVER');return}
+ await start(oldServer,migrationDir);
+ const oldRoot=(await post('/api/auth/setup',{username:'old_root',password:oldPassword,displayName:'旧虚构校方',organization:'升级验收专用',classNames:['旧一班','旧二班']})).cookie;
+ await post('/api/auth/users',{username:'old_grade',password:oldPassword,displayName:'旧组长',role_code:'grade_lead',allowed_classes:['旧一班']},oldRoot);
+ await post('/api/auth/users',{username:'old_teacher',password:oldPassword,displayName:'旧教师',role_code:'teacher',allowed_classes:['旧一班'],allowed_subjects:['数学']},oldRoot);
+ await stop();
+ await start(path.join(__dirname,'../server/server.cjs'),migrationDir);
+ const migrated=(await login('old_grade',oldPassword)).body.user;assert.deepEqual(migrated.allowed_classes,['旧一班']);
+ const oldTeacher=(await login('old_teacher',oldPassword)).body.user;assert.equal(oldTeacher.role_code,'teacher');assert.deepEqual(oldTeacher.allowed_classes,['旧一班']);assert.deepEqual(oldTeacher.allowed_subjects,['数学']);
+ const nowRoot=(await login('old_root',oldPassword)).cookie;
+ const copies=fs.readdirSync(migrationDir).filter(s=>/^classlens-pre5\.3-.*\.sqlite3$/.test(s));assert.equal(copies.length,1);
+ const snap=new DatabaseSync(path.join(migrationDir,copies[0]),{readOnly:true});
+ assert.equal(snap.prepare('SELECT COUNT(*) n FROM account_credentials').get().n,3);assert.equal(snap.prepare('PRAGMA user_version').get().user_version,0);snap.close();
+ await put('/api/auth/grades',{grade_name:'旧年级',classes:['旧一班','旧二班']},nowRoot);
+ const postGrouping=(await login('old_grade',oldPassword)).body.user;assert.deepEqual(postGrouping.allowed_classes,['旧一班']);
+ await stop();
+ await start(path.join(__dirname,'../server/server.cjs'),migrationDir);
+ assert.equal(fs.readdirSync(migrationDir).filter(s=>/^classlens-pre5\.3-.*\.sqlite3$/.test(s)).length,1);
+ assert.deepEqual((await login('old_grade',oldPassword)).body.user.allowed_classes,['旧一班']);
+ pass('原5.0.1 合成数据迁移、旧密码可登录、限定权限不扩张、迁移幂等与升级一致备份');
+ console.log('PASS '+passes+' auth hierarchy/migration scenarios');
+ }catch(e){console.error(e);process.exitCode=1}finally{await stop()}
+})();

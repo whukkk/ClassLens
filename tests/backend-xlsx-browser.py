@@ -1,0 +1,67 @@
+"""Real browser file-selection, OOXML client parse, HTTP preview & commit, SQLite restart. Synthetic data only."""
+from pathlib import Path
+import tempfile, subprocess, shutil, os, time, json, urllib.request, datetime, re
+from playwright.sync_api import sync_playwright, expect
+import openpyxl
+ROOT=Path(__file__).resolve().parents[1]; NODE=shutil.which('node'); PW='RealExcel-QA!93475'; results=[]
+def step(name,fn):
+    try: detail=fn(); results.append((name,'PASS',str(detail or '')));print('PASS',name,detail or '',flush=True)
+    except Exception as e:results.append((name,'FAIL',str(e)[:1500]));print('FAIL',name,str(e)[:1500],flush=True)
+def start(tmp):
+    ready=tmp/'ready.json';ready.unlink(missing_ok=True);log=open(tmp/'server.log','ab');p=subprocess.Popen([NODE,str(ROOT/'server/server.cjs'),'--data-dir',str(tmp/'data'),'--port','0','--ready-file',str(ready)],stdout=log,stderr=log,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0));log.close()
+    for _ in range(250):
+        if p.poll() is not None:raise RuntimeError((tmp/'server.log').read_text(encoding='utf8',errors='replace')[-1000:])
+        if ready.exists():
+            try:
+                base=json.loads(ready.read_text(encoding='utf8'))['url'];urllib.request.urlopen(base+'/api/health',timeout=1).read();return p,base
+            except Exception:pass
+        time.sleep(.1)
+    raise RuntimeError('server launch timeout')
+def stop(p):
+    if p.poll() is None:p.terminate();p.wait(timeout=12)
+def mkxlsx(path,mode='good'):
+    w=openpyxl.Workbook();s=w.active;s.title='另一工作表';s.append(['A','B']);s.append(['not score data','skip']);s=w.create_sheet('真实成绩');s.append(['学号','姓名','年级','班级','考试名称','考试日期','数学(100)','教师备注']);d=datetime.datetime(2027,1,16) if mode=='date' else '2027-01-15';score='=2+3' if mode=='formula' else 86;s.append(['XLSX101','虚构Excel甲','验收年级','验收一班','实际Excel-'+mode,d,score,'教师独立核对']);s.append(['XLSX102','虚构Excel乙','验收年级','验收一班','实际Excel-'+mode,d,0,'零分需保留']);w.save(path)
+    if mode=='good':assert openpyxl.load_workbook(path,data_only=True)['真实成绩']['G2'].value==86
+def setup(base):
+    h={'Origin':base,'Content-Type':'application/json'};body={'username':'excelqa','password':PW,'confirmPassword':PW,'displayName':'虚构校方','organization':'虚构学校','gradeName':'验收年级','classNames':['验收一班','验收二班']};r=urllib.request.urlopen(urllib.request.Request(base+'/api/auth/setup',data=json.dumps(body).encode(),headers=h));assert r.status==200
+def login(p,base):
+    p.goto(base);p.locator('form [name=username]').fill('excelqa');p.locator('form [name=password]').fill(PW);p.get_by_role('button',name='登录',exact=True).click();p.locator('#page-root').wait_for();expect(p.locator('body')).to_have_class(re.compile('cl-authenticated'));p.locator('#nav-list [data-view=scores]').click();p.locator('#import-dropzone').wait_for()
+def pick(p,path):
+    p.locator('#import-dropzone').click();d=p.get_by_role('dialog',name='上传成绩表');d.wait_for();d.locator('input[type=file]').set_input_files(path);d.get_by_role('button',name='解析并预览').click()
+def sheet(p):
+    d=p.get_by_role('dialog',name='选择成绩工作表');d.wait_for();d.locator('select').select_option('1');d.get_by_role('button',name='读取选中工作表').click()
+with tempfile.TemporaryDirectory(prefix='classlens-xlsx-qa-') as t:
+  tmp=Path(t);p,base=start(tmp);setup(base)
+  try:
+    with sync_playwright() as pw:
+      browser=pw.chromium.launch(channel='chrome',headless=True,args=['--disable-gpu']);ctx=browser.new_context(viewport={'width':1440,'height':900});pg=ctx.new_page();pg.on('dialog',lambda d:d.accept());errors=[];pg.on('pageerror',lambda e:errors.append(str(e)));login(pg,base)
+      # Workbook with two actual worksheets; must select real sheet; server should see CSV of chosen sheet, not fake prefilled data.
+      fp=tmp/'valid.xlsx';mkxlsx(fp)
+      def workbook():
+        pick(pg,fp)
+        with pg.expect_response(lambda r:'/api/import/preview' in r.url and r.request.method=='POST', timeout=20000) as res:sheet(pg)
+        rr=res.value;assert rr.status==200,rr.text();pv=rr.json();assert len(pv['rows'])==2,pv;assert pv['rows'][0]['realName']=='虚构Excel甲';assert pv['rows'][0]['subjectCells']['数学']['score']==86;assert pv['rows'][1]['subjectCells']['数学']['score']==0;expect(pg.locator('#import-preview-container')).to_contain_text('虚构Excel甲');return 'actual worksheet choices, original OOXML parsed, true preview response includes 86 & 0'
+      step('actual XLSX choose sheet and endpoint preview',workbook)
+      def commit():
+        with pg.expect_response(lambda r:'/api/import/commit' in r.url and r.request.method=='POST',timeout=20000) as res:pg.get_by_role('button',name='确认入库',exact=True).click()
+        rr=res.value;assert rr.status==200,rr.text();return rr.json()
+      step('actual confirm commit service writes database',commit)
+      pg.locator('#nav-list [data-view=scores]').click();pg.locator('#import-dropzone').wait_for()
+      fp=tmp/'formula.xlsx';mkxlsx(fp,'formula')
+      def formula():
+        calls=[];pg.on('request',lambda r:calls.append(r.url) if '/api/import/preview' in r.url else None);pick(pg,fp);expect(pg.locator('body')).to_contain_text('公式',timeout=10000);assert not calls,'invalid formula reached server';return 'formula not evaluated; friendly reject'
+      step('formula workbook rejected without pretending imported',formula)
+      fp=tmp/'date.xlsx';mkxlsx(fp,'date')
+      def dateworkbook():
+        pick(pg,fp)
+        with pg.expect_response(lambda r:'/api/import/preview' in r.url and r.request.method=='POST',timeout=20000) as res:sheet(pg)
+        rr=res.value;assert rr.status==200,rr.text();pv=rr.json();assert pv['rows'][0]['examDate']=='2027-01-16',f'real Excel date became {pv["rows"][0]["examDate"]!r} instead of ISO date';return 'true Excel date cell serialized correctly'
+      step('Excel numeric date format roundtrip',dateworkbook)
+      assert not errors,errors
+      ctx.close();stop(p);p,base=start(tmp);ctx=browser.new_context();pg=ctx.new_page();login(pg,base)
+      def persisted():
+        x=ctx.request.get(base+'/api/bootstrap').json();e=next(e for e in x['exams'] if e['title']=='实际Excel-good');r=ctx.request.get(base+'/api/analysis/class',params={'examId':e['exam_id'],'className':'验收一班','subject':'数学'}).json();assert r['overview']['avgRate']==43,r;return 'after restart actual scores 86+0 average43'
+      step('Excel committed scores survive actual server restart',persisted);ctx.close();browser.close()
+  finally:stop(p)
+print('XLSX_RESULT',json.dumps({'pass':sum(x[1]=='PASS' for x in results),'fail':sum(x[1]=='FAIL' for x in results),'results':results},ensure_ascii=False),flush=True)
+raise SystemExit(1 if any(x[1]=='FAIL' for x in results) else 0)

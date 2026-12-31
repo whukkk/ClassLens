@@ -1,25 +1,14 @@
 {
   "name": "classlens",
-  "version": "5.0.0",
-  "description": "班镜 ClassLens — 面向中小学教师与班主任的全栈智能教学工作台（SQLite 持久化 + 多模型流式 AI + RBAC 权限隔离 + 教务成绩与家校协同）",
-  "type": "module",
-  "main": "server/index.js",
-  "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
-    "db:init": "node server/db/init.js",
-    "test": "node tests/run-all.mjs",
-    "test:unit": "node tests/unit-stats.test.mjs",
-    "test:acceptance": "node tests/acceptance.test.mjs"
-  },
+  "version": "0.0.3",
+  "private": true,
+  "description": "班镜 ClassLens 本机教学工作台",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.22.0"
   },
-  "dependencies": {
-    "docx": "^8.5.0",
-    "express": "^4.21.2",
-    "multer": "^1.4.5-lts.1",
-    "pdfkit": "^0.15.2",
-    "xlsx": "^0.18.5"
+  "scripts": {
+    "start": "node server/server.cjs --data-dir ./local-data --port 0 --ready-file ./ready.json",
+    "test:core": "node tests/rbac-qa.cjs && node tests/backend-completeness.cjs && node tests/rbac-password-min3.cjs",
+    "package:windows": "pwsh -NoProfile -File packaging/Build-Windows.ps1"
   }
 }
