@@ -13,7 +13,8 @@
     <a href="https://github.com/whukkk/ClassLens/releases/download/v0.0.5/ClassLens-v0.0.5-Windows-x64.zip"><b>下载 Windows x64 试用版</b></a> · <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.5">发布说明</a> ·
     <a href="docs/新手使用手册.md">新手使用手册</a> ·
     <a href="docs/模型接入与配置说明.md">模型配置</a> ·
-    <a href="docs/0.0.5实际验收报告.md">验收记录</a>
+    <a href="docs/0.0.5实际验收报告.md">验收记录</a> ·
+    <a href="#反馈与交流">反馈与交流</a>
   </p>
 </div>
 
@@ -295,9 +296,11 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 
 ## 反馈与交流
 
-欢迎教师、班主任以及对教育软件感兴趣的开发者提出建议。特别希望收到实际使用流程方面的问题，例如一份成绩表导入时遇到的困难、审批流程不够清楚、某个统计口径需要解释，或者某个操作步骤不够顺手。
+**班镜用户反馈 QQ 群：1142428000**　也欢迎通过 [GitHub Issues](https://github.com/whukkk/ClassLens/issues) 提交问题和建议。
 
-可以在 [GitHub Issues](https://github.com/whukkk/ClassLens/issues) 中提交问题或建议。为了方便复现，请附上软件版本、Windows 版本、具体操作步骤，以及必要的脱敏截图。不要公开学生姓名、学号、联系方式、API Key、密码、真实数据库或未脱敏日志。
+班镜上线不久，很多细节还需要在日常教学中打磨。欢迎一线老师、班主任、教研人员和开发者持续分享使用感受。哪一步让你多点了几次？哪张报表还缺一列？哪些重复工作最希望班镜帮你省下来？这些具体的例子能帮助我们安排后续更新。
+
+如果遇到故障，请说明班镜版本、Windows 版本、操作步骤、预期结果和实际表现。请用虚构数据举例，截图前遮住个人信息。群里和 Issues 中都请勿上传真实学生资料、数据库、账号密码或 API Key。
 
 项目目前公开源码供查看。仓库未声明独立的开源许可证，请勿将公开可见等同于任意复制、分发或商用授权；第三方组件按各自许可使用。
 
