@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param([string]$ZipPath,[string]$EvidenceDir)
-if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-V5-Windows-x64.zip'}
+if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.5-Windows-x64.zip'}
 if(!$EvidenceDir){$EvidenceDir=Join-Path $PSScriptRoot 'evidence'}
 $ErrorActionPreference='Stop'
 $extract=Join-Path $env:TEMP ('ClassLens V5 Fresh '+[guid]::NewGuid().ToString('N'))

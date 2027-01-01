@@ -3,7 +3,7 @@ const crypto=require('node:crypto');
 const roles={school_admin:'学校管理员',grade_lead:'年级组长',homeroom_teacher:'班级管理员',subject_teacher:'学科教师',teacher:'普通教师'};
 const requestedRoles=['grade_lead','homeroom_teacher','subject_teacher'];
 const rank={school_admin:4,grade_lead:3,homeroom_teacher:2,subject_teacher:1,teacher:1};
-const TTL=12*60*60*1000, WINDOW=10*60*1000, MAX_FAILURES=6,cookieName='classlens_session';
+const TTL=12*60*60*1000, WINDOW=10*60*1000, MAX_FAILURES=6, REGISTER_REQUEST_LIMIT=72, REGISTER_HASH_LIMIT=24,cookieName='classlens_session';
 const digest=x=>crypto.createHash('sha256').update(x).digest('hex');
 function err(status,message,code){const e=new Error(message);e.status=status;e.code=code;throw e;}
 function text(x,max=120){return typeof x==='string'?x.trim().slice(0,max):'';}
@@ -108,7 +108,7 @@ function createAuth({db,business,log,preferences}){
  }
  function safeAccount(row,actor){
   const raw=rawUser(row.user_id),u=publicUser(row.user_id),a=access(row.user_id);
-  return u&&raw&&a?{...raw,...u,username:row.username,disabled:!!row.disabled,status:a.status,approval_reason:a.approval_reason,approved_by:a.approved_by,approved_at:a.approved_at,manageable:manageable(actor,raw),requested_classes:raw.allowed_classes,requested_grades:raw.allowed_grades,requested_subjects:raw.allowed_subjects}:null;
+  return u&&raw&&a?{...raw,...u,username:row.username.startsWith('rejected:')?'已归档申请':row.username,disabled:!!row.disabled,status:a.status,approval_reason:a.approval_reason,approved_by:a.approved_by,approved_at:a.approved_at,manageable:manageable(actor,raw),requested_classes:raw.allowed_classes,requested_grades:raw.allowed_grades,requested_subjects:raw.allowed_subjects}:null;
  }
  function audit(actor,target,action,result='success',reason=''){
   const targetRole=target?.role_code||null;
@@ -117,6 +117,20 @@ function createAuth({db,business,log,preferences}){
  }
  function attempts(id){const now=Date.now(),row=q('SELECT failures,expires_at FROM login_attempts WHERE identity=?').get(id);return row&&row.expires_at>now?row.failures:0;}
  function fail(id){const n=attempts(id)+1;q('INSERT INTO login_attempts(identity,failures,expires_at) VALUES(?,?,?) ON CONFLICT(identity) DO UPDATE SET failures=excluded.failures,expires_at=excluded.expires_at').run(id,n,Date.now()+WINDOW);}
+ // Fixed-window, independent budgets: contain malformed-form/duplicate bursts
+ // without exhausting the stricter budget reserved for creating applications
+ // and their relatively expensive password hashes. Never reset quotas on success.
+ function consumeRegisterQuota(res,id,limit){
+  const now=Date.now(),row=q('SELECT failures,expires_at FROM login_attempts WHERE identity=?').get(id),active=row&&row.expires_at>now;
+  if(active&&row.failures>=limit){res.setHeader('Retry-After',String(Math.max(1,Math.ceil((row.expires_at-now)/1000))));err(429,'申请过于频繁，请稍后再试。','RATE_LIMIT');}
+  q('INSERT INTO login_attempts(identity,failures,expires_at) VALUES(?,?,?) ON CONFLICT(identity) DO UPDATE SET failures=excluded.failures,expires_at=excluded.expires_at').run(id,active?row.failures+1:1,active?row.expires_at:now+WINDOW);
+ }
+ function validateLegacyEnable(account){
+  const classes=account.allowed_classes,subjects=account.allowed_subjects,wide=['grade_lead','homeroom_teacher'].includes(account.role_code);
+  if(!Array.isArray(classes)||!classes.length||classes.some(c=>c==='*'||c==='ALL')||!subset(classes,actualClassNames())||
+     !Array.isArray(subjects)||!subjects.length||!(wide&&subjects.length===1&&subjects[0]==='*')&&!subset(subjects,actualSubjects()))
+   err(400,'旧账号的班级或学科授权已失效，请重新核对授权后再启用。','INVALID_SCOPE');
+ }
  function options(actor=null){const classes=!actor||actor.role_code==='school_admin'?actualClassNames():actor.allowed_classes;const subjects=!actor||actor.allowed_subjects.includes('*')?actualSubjects():actor.allowed_subjects;const grouped=groupMap();return {grades:groups(classes),classes,subjects,unassignedClasses:classes.filter(c=>!grouped.has(c))}}
  function gradeName(v){const n=text(v,80);if(!n||n==='ALL'||n==='*'||n.includes('|'))err(400,'请填写有效年级名称。','INVALID_GRADE');return n}
  function classNames(v){const cs=list(v,10000);if(!cs.length||cs.some(c=>c==='*'||c==='ALL'||c.includes('|')||c.length>=100))err(400,'请填写有效班级名称。','INVALID_CLASS');return cs}
@@ -137,11 +151,27 @@ function createAuth({db,business,log,preferences}){
   }
   if(m==='POST'&&p==='/api/auth/register'){
    if(count()===0)err(409,'请由校方先完成本机初始化。','SETUP_REQUIRED');
-   const key='register:'+digest(req.socket.remoteAddress||'local');if(attempts(key)>=12)err(429,'申请过于频繁，请稍后再试。','RATE_LIMIT');fail(key);
-   const u=username(b.username),pw=password(b.password,b.confirmPassword,u),id=crypto.randomUUID(),account=makeUser(b,id);
-   if(q('SELECT 1 FROM account_credentials WHERE username=?').get(u))err(409,'用户名已存在。','USERNAME_EXISTS');
+   const source=digest(req.socket.remoteAddress||'local');consumeRegisterQuota(res,'register:requests:'+source,REGISTER_REQUEST_LIMIT);
+   const u=username(b.username),pw=password(b.password,b.confirmPassword,u),id=crypto.randomUUID();
+   makeUser(b,id); // Validate before hashing and re-check inside the transaction.
+   const prior=q('SELECT user_id,salt,password_hash FROM account_credentials WHERE username=?').get(u);
+   const taken=()=>err(409,'用户名已存在。若申请被驳回，请用原密码重新提交。','USERNAME_EXISTS');
+   if(prior&&access(prior.user_id)?.status!=='rejected')taken();
+   consumeRegisterQuota(res,'register:hashes:'+source,REGISTER_HASH_LIMIT);
+   if(prior&&!crypto.timingSafeEqual(await deriveAsync(pw,Buffer.from(prior.salt)),Buffer.from(prior.password_hash)))taken();
    const hashed=await material(pw);
-   transaction(()=>{insertCredential(id,u,hashed,'pending',null);business.upsertUser(account);audit(account,account,'ACCOUNT_REQUEST')});
+   transaction(()=>{
+    // Keep the rejected identity and its audit history separate from the new request.
+    if(prior){
+     if(access(prior.user_id)?.status!=='rejected')taken();
+     const archived=q('UPDATE account_credentials SET username=?,disabled=1 WHERE user_id=? AND username=? AND password_hash=?')
+       .run('rejected:'+prior.user_id,prior.user_id,u,prior.password_hash);
+     if(!archived.changes)taken();
+     revoke(prior.user_id);
+    }
+    const submitted=makeUser(b,id);
+    insertCredential(id,u,hashed,'pending',null);business.upsertUser(submitted);audit(submitted,submitted,'ACCOUNT_REQUEST')
+   });
    log('AUTH_REGISTER',{user_id:id,status:201});return {ok:true,status:'pending',user_id:id};
   }
   if(m==='POST'&&p==='/api/auth/login'){
@@ -156,7 +186,7 @@ function createAuth({db,business,log,preferences}){
    const a=access(row.user_id);
    if(!a||row.disabled||a.status!=='enabled'){
     const code=a?.status==='pending'?'ACCOUNT_PENDING':a?.status==='rejected'?'ACCOUNT_REJECTED':'ACCOUNT_DISABLED';
-    const msg=!a?'账号授权记录不完整，请联系维护人员恢复一致备份。':a?.status==='pending'?'账号正在等待上级审核，审核通过前无法登录。':a?.status==='rejected'?'账号申请未通过，请联系上级管理员。':'账号已停用，请联系上级管理员。';
+    const msg=!a?'账号授权记录不完整，请联系维护人员恢复一致备份。':a?.status==='pending'?'账号正在等待上级审核，审核通过前无法登录。':a?.status==='rejected'?'账号申请未通过，请核对信息后用原用户名和密码重新提交申请。':'账号已停用，请联系上级管理员。';
     log('AUTH_BLOCKED',{user_id:row.user_id,status:403,code});err(403,msg,code);
    }
    // A valid login to one account must not reset failures against other accounts from this source.
@@ -181,7 +211,9 @@ function createAuth({db,business,log,preferences}){
    requireRoot(user);const grade=gradeName(b.grade_name||b.gradeName),classes=Array.isArray(b.classes)?list(b.classes,10000):null;
    if(!classes||!subset(classes,actualClassNames()))err(400,'年级只能包含已登记的班级。','INVALID_CLASS');
    const current=groupMap();if(classes.some(c=>current.has(c)&&current.get(c)!==grade))err(409,'班级已归属其他年级，请先由校方解除原归属。','CLASS_ALREADY_GROUPED');
-   transaction(()=>{requireRoot(session(req));q('DELETE FROM auth_grade_classes WHERE grade_name=?').run(grade);for(const c of classes)q('INSERT INTO auth_grade_classes(class_name,grade_name) VALUES(?,?)').run(c,grade);for(const u of business.getUsers())if(u.role_code!=='school_admin'){revoke(u.user_id);q('UPDATE account_access SET updated_at=MAX(updated_at+1,?) WHERE user_id=?').run(Date.now(),u.user_id)}audit(user,{user_id:null,display_name:grade,role_code:null,allowed_classes:classes,allowed_grades:[grade],allowed_subjects:[]},'GRADE_SCOPE_UPDATE')});
+   const selected=new Set(classes),changed=new Set([...current].filter(([c,g])=>g===grade&&!selected.has(c)).map(([c])=>c));
+   for(const c of selected)if(current.get(c)!==grade)changed.add(c);
+   transaction(()=>{requireRoot(session(req));q('DELETE FROM auth_grade_classes WHERE grade_name=?').run(grade);for(const c of classes)q('INSERT INTO auth_grade_classes(class_name,grade_name) VALUES(?,?)').run(c,grade);for(const u of business.getUsers())if(u.role_code!=='school_admin'&&changed.size&&((u.allowed_classes||[]).some(c=>changed.has(c))||(u.role_code==='grade_lead'&&u.allowed_grades?.includes(grade)))){revoke(u.user_id);q('UPDATE account_access SET updated_at=MAX(updated_at+1,?) WHERE user_id=?').run(Date.now(),u.user_id)}audit(user,{user_id:null,display_name:grade,role_code:null,allowed_classes:classes,allowed_grades:[grade],allowed_subjects:[]},'GRADE_SCOPE_UPDATE')});
    return {ok:true,...options(user)};
   }
   if(p==='/api/auth/users'&&m==='GET'){
@@ -203,6 +235,7 @@ function createAuth({db,business,log,preferences}){
    if(!row||!old||!a){if(user.role_code==='school_admin')err(404,'找不到此账号。','NOT_FOUND');err(403,'只能管理授权范围内的下级账号。','FORBIDDEN')}requireManage(user,old);
    if(user.role_code==='school_admin'&&old.role_code!=='grade_lead'&&(m!=='DELETE'&&(!(b.status==='disabled'||b.disabled===true)||Object.keys(b).some(k=>!['status','disabled','approval_reason'].includes(k)))))err(403,'校方仅可停用失去年级归属的下级账号，其他操作由新归属上级办理。','FORBIDDEN');
    if(b.role_code&&b.role_code!==old.role_code)err(403,'不得通过修改账号提升或变更身份。','ROLE_IMMUTABLE');
+   if(a.status==='rejected')err(400,'已驳回的申请不可修改，请申请人用原用户名和密码重新提交。','INVALID_STATUS_TRANSITION');
    const requestedStatus=m==='DELETE'?'disabled':b.status||(typeof b.disabled==='boolean'?(b.disabled?'disabled':'enabled'):a.status);
    if(!['enabled','pending','rejected','disabled'].includes(requestedStatus)||requestedStatus==='pending'&&a.status!=='pending')err(400,'账号状态变更无效。','INVALID_STATUS');
    const stateChange=requestedStatus!==a.status;
@@ -213,6 +246,11 @@ function createAuth({db,business,log,preferences}){
     // An approver explicitly validates the requested scope again; account roles are immutable.
     account=makeUser({...old,...b,role_code:old.role_code==='teacher'?'subject_teacher':old.role_code,displayName:b.displayName||old.display_name},id);if(old.role_code==='teacher')account={...account,role_code:'teacher',role_name:roles.teacher};strict=1;
     requireManage(user,account);
+   }else if(requestedStatus==='enabled'&&stateChange){
+    // Revalidate inactive pre-5.1 accounts too, including after recovery of an
+    // old backup that no longer contains their previously granted classes.
+    validateLegacyEnable(old);
+    if(b.displayName!==undefined){const n=text(b.displayName,80);if(!n)err(400,'请填写姓名。','INVALID_NAME');account={...old,display_name:n}}
    }else if(b.displayName!==undefined){const n=text(b.displayName,80);if(!n)err(400,'请填写姓名。','INVALID_NAME');account={...old,display_name:n}}
    if(Object.hasOwn(b,'password'))hashed=await material(password(b.password,b.confirmPassword,b.username?username(b.username):row.username));
    if(Object.hasOwn(b,'username')){newUsername=username(b.username);if(q('SELECT 1 FROM account_credentials WHERE username=? AND user_id<>?').get(newUsername,id))err(409,'用户名已存在。','USERNAME_EXISTS')}

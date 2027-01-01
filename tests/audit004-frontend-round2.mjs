@@ -645,7 +645,8 @@ async function run() {
     if (browser) await browser.close().catch(() => {});
     if (srv) await srv.stop().catch(() => {});
     await mockLlm.close().catch(() => {});
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    // Edge may release its temporary Crashpad files just after the browser exits.
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 }
 

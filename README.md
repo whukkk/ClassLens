@@ -4,22 +4,31 @@
   <p><b>把班级事务和教学记录，放回老师自己的工作台。</b></p>
   <p>为班主任、学科教师和年级组长设计的 Windows 桌面软件。<br/>从每天的课表和待办，到一学期的成绩变化，都有地方可查。</p>
   <p>
-    <a href="https://github.com/whukkk/ClassLens/releases/latest"><img alt="Download Windows" src="https://img.shields.io/badge/Windows-下载安装-2563EB?style=flat-square&logo=windows&logoColor=white" /></a>
-    <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.4"><img alt="Version v0.0.4" src="https://img.shields.io/badge/版本-v0.0.4-64748B?style=flat-square" /></a>
+    <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.5"><img alt="Download Windows" src="https://img.shields.io/badge/Windows-下载安装-2563EB?style=flat-square&logo=windows&logoColor=white" /></a>
+    <a href="docs/0.0.5实际验收报告.md"><img alt="Version v0.0.5" src="https://img.shields.io/badge/版本-v0.0.5-64748B?style=flat-square" /></a>
     <a href="https://github.com/whukkk/ClassLens/issues"><img alt="GitHub Issues" src="https://img.shields.io/github/issues/whukkk/ClassLens?style=flat-square" /></a>
     <a href="https://github.com/whukkk/ClassLens/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/whukkk/ClassLens?style=flat-square" /></a>
   </p>
   <p>
-    <a href="https://github.com/whukkk/ClassLens/releases/latest"><b>下载 Windows 版</b></a> ·
+    <a href="https://github.com/whukkk/ClassLens/releases/download/v0.0.5/ClassLens-v0.0.5-Windows-x64.zip"><b>下载 Windows x64 试用版</b></a> · <a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.5">发布说明</a> ·
     <a href="docs/新手使用手册.md">新手使用手册</a> ·
     <a href="docs/模型接入与配置说明.md">模型配置</a> ·
-    <a href="docs/0.0.4实际验收报告.md">验收记录</a>
+    <a href="docs/0.0.5实际验收报告.md">验收记录</a>
   </p>
 </div>
 
 <p align="center"><img src="docs/screenshots/overview.png" alt="班镜主工作台：课程、待办、学生与成绩概况" width="100%" /></p>
 
-> **当前版本 v0.0.4，本机回归验收版。** 可以下载到 Windows 电脑试用。请先用虚构数据体验；真实外部模型、独立客户电脑、长期使用及学校数据合规尚待验收。本文的截图和案例均使用虚构学校与学生，不含真实学生资料。
+> **v0.0.5 · Windows x64 公开试用版**　请仅用虚构数据试用。安装器和启动器尚未签名，独立客户电脑、长期教学使用及校方合规验收仍待完成。基础教务可离线使用，AI 功能需自行配置模型服务。
+
+## v0.0.5 更新重点
+
+- **成绩明细和导出**　按班级、姓名或进退步筛选后，CSV 只导出可见学生。展开换算列后，标准分、百分位和完整等级会一起导出。缺考显示为“缺考”，实考零分保留为 0。
+- **跨次考试比较**　按共同实考科目比较进退步，区分未开考、缺考和零分。支持同一场联考按班级、学科分批录入。
+- **日常教学**　课表、待办、值日、教学计划和知识库增加删除确认。多个窗口编辑同一条记录时，遇到版本冲突会提示重新核对。
+- **AI 助手**　用真实外部模型验证了流式和普通对话、多轮追问、Excel 与 Word 附件分析、待办草稿及重启后恢复会话。普通对话无法直接查询班镜成绩库，请在对话中提供虚构成绩或选择测试附件。
+
+[查看本机回归和 AI 实测结果](docs/0.0.5实际验收报告.md)
 
 ## 关于班镜
 
@@ -31,19 +40,19 @@
 
 ## 快速开始
 
-**没有编程基础也可以安装。** 普通用户只需下载 Windows 发行包，不需要配置 Node.js、Python 或数据库。
+**没有编程基础也可以安装。** 普通用户只需使用随附的 Windows 压缩包，不需要配置 Node.js、Python 或数据库。
 
-| 下载 | 说明 |
+| 下载文件 | 说明 |
 | --- | --- |
-| [Windows x64 发行包（ZIP）](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/ClassLens-v0.0.4-Windows-x64.zip) | 包含安装程序及运行文件 |
-| [校验文件 SHA256SUMS.txt](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/SHA256SUMS.txt) | 用于确认下载文件的完整性 |
-| [完整源码包](https://github.com/whukkk/ClassLens/releases/download/v0.0.4/ClassLens-v0.0.4-Source.zip) | 适合开发者阅读和自行构建 |
+| [ClassLens-v0.0.5-Windows-x64.zip](https://github.com/whukkk/ClassLens/releases/download/v0.0.5/ClassLens-v0.0.5-Windows-x64.zip) | 包含安装程序及运行文件 |
+| [SHA256SUMS.txt](https://github.com/whukkk/ClassLens/releases/download/v0.0.5/SHA256SUMS.txt) | 用于核对文件完整性 |
+| [ClassLens-v0.0.5-Source.zip](https://github.com/whukkk/ClassLens/releases/download/v0.0.5/ClassLens-v0.0.5-Source.zip) | 适合开发者阅读和自行构建 |
 | [新手使用手册](docs/新手使用手册.md) | 从第一次安装到成绩分析、权限和 AI 配置 |
 
 1. 下载 Windows 发行包，右键选择“全部解压缩”。
 2. 打开解压后的文件夹，双击 **安装班镜.exe**，按提示安装。缺少 WebView2 时，按提示安装微软官方显示组件。
 3. 从桌面快捷方式打开软件。Logo 显示结束后进入初始化或登录界面。
-4. 第一次由获得学校授权的人员建立校方账号，配置真实年级、班级和学科；已有版本升级可以用原账号登录。
+4. 第一次由获得学校授权的人员建立校方账号，用虚构信息配置年级、班级和学科；已有版本升级可以用原账号登录。
 5. 开通或审核教学账号。试用时先建立一个虚构班级、一场虚构考试，走一遍成绩录入和分析。
 
 <p align="center"><img src="docs/screenshots/login.png" alt="班镜登录界面，校园主题插画与登录表单" width="82%" /></p>
@@ -157,7 +166,7 @@
 
 附件发送前会经过确认。每次最多 3 个附件，提取文本总计不超过 12,000 字符；DOCX/XLSX 单文件限制 1 MB，图片最多一张。模型是否理解图片取决于实际服务能力。模型密钥由本机后端加密管理，不在页面回显。
 
-**费用及使用边界：** 班镜不附送模型账号、免费额度或 API Key。调用外部服务可能产生费用，也会向所选服务商传输实际提交的内容。当前仅完成本地协议测试，真实外部供应商尚待使用授权凭证联调。请勿发送未经学校许可的学生资料。AI 助手只提供受控、需确认的部分业务操作，不能替代成绩审批、任意控制电脑或自动联系家长。
+**费用及使用边界：** 班镜不附送模型账号、免费额度或 API Key。调用外部服务可能产生费用，也会向所选服务商传输实际提交的内容。本版已实测一个外部模型，其他服务的兼容性须按实际配置验证。请勿发送未经学校许可的学生资料。AI 助手只提供受控、需确认的部分业务操作，不能替代成绩审批、任意控制电脑或自动联系家长。
 
 查看 [模型接入与配置说明](docs/模型接入与配置说明.md) 和 [完整操作手册](docs/新手使用手册.md)。
 
@@ -228,7 +237,7 @@ Windows 桌面窗口（WebView2）
 
 - **存储位置：** 默认数据目录为 `%LOCALAPPDATA%\ClassLensV5`；不要将其上传到公共仓库。
 - **备份与恢复：** 管理员可以导出业务 JSON 备份。账号凭证、模型密钥和 AI 对话不包含在业务 JSON 备份里。完整备份应在服务停止后由维护人员按说明办理。
-- **账号安全：** 密码使用 scrypt 散列，具备登录错误限制。0.0.4 最低门槛为 3 个字符，仅便于本机试用；三位密码不足以保护真实学生信息，学校使用应至少采用 12 位难猜的独立密码并完成安全验收。
+- **账号安全：** 密码使用 scrypt 散列，具备登录错误限制。0.0.5 最低门槛为 3 个字符，仅便于本机试用；三位密码不足以保护真实学生信息，学校使用应至少采用 12 位难猜的独立密码并完成安全验收。
 - **模型调用：** 外部模型会收到实际发送的文本或附件；本地部署不代表所有 AI 请求都离线。密钥由本机服务端加密保存。
 - **网络范围：** 目前只监听本机回环地址，不是多台电脑共享同一个学校数据库的系统。校园联网、多校托管和统一运维仍需进一步建设。
 
@@ -265,11 +274,11 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 | --- | --- |
 | 本机 Windows 安装包 | 验证细节见本版本验收记录 |
 | 本机数据和权限 | 此次重点审计访问控制、数据一致性、成绩审批、异常输入及升级兼容；测试结果见验收记录 |
-| AI 接口 | 已有真实 HTTP/SSE/JSON 请求实现及本地协议回归；未进行真实外部供应商联调 |
+| AI 接口 | 已实测一个真实模型的流式与普通响应。10 组共 100 个客观小题与预设答案相符，仅代表本次题集 |
 | 独立客户电脑、长时间教学使用 | 尚未完成最终验收 |
 | 多电脑校园共享、学校隐私安全合规 | 尚未完成 |
 
-本次维护继续保留真实后端与数据迁移方案，并对权限、前后端交互、模型接入和 Windows 交付进行交叉审计。完整变动见 [更新日志](CHANGELOG.md)。较早开发版的测试记录中可能出现 5.3/5.3.1，这是历史开发标签，并非本次发行号。详细测试阶段、实测数值和未验证内容见 [v0.0.4 验收记录](docs/0.0.4实际验收报告.md)。
+本次维护继续保留真实后端与数据迁移方案，并对权限、前后端交互、模型接入和 Windows 交付进行交叉审计。完整变动见 [更新日志](CHANGELOG.md)。较早开发版的测试记录中可能出现 5.3/5.3.1，这是历史开发标签，并非本次发行号。详细测试阶段、实测数值和未验证内容见 [v0.0.5 验收记录](docs/0.0.5实际验收报告.md)。
 
 **暂不提供的能力：** 微信文件直读、内置相机拍照、PDF 图像 OCR、自动从外部网站搜集题目、任意电脑操作和校园多设备共享。可以自行把有权使用的微信文件另存为受支持的本地文件，再按需选取；当前版本不冒充已经接入这些外部功能。
 
@@ -281,8 +290,8 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 | 如何开通和管理不同身份的账号 | [权限体系与升级指南](docs/权限体系与升级指南.md) |
 | 如何添加多个自己的模型服务 | [模型接入与配置说明](docs/模型接入与配置说明.md) |
 | 运行环境、备份、升级与维护 | [部署与维护说明](docs/部署与维护说明.md) |
-| 是否经过实际测试、还有哪些问题 | [v0.0.4 实际验收报告](docs/0.0.4实际验收报告.md) |
-| 下载 Windows 版本和源码 | [Releases](https://github.com/whukkk/ClassLens/releases/latest) |
+| 是否经过实际测试、还有哪些问题 | [v0.0.5 实际验收报告](docs/0.0.5实际验收报告.md) |
+| 下载 Windows 版本和源码 | [Releases](https://github.com/whukkk/ClassLens/releases/tag/v0.0.5) |
 
 ## 反馈与交流
 
@@ -294,6 +303,5 @@ Windows 打包脚本位于 `packaging/Build-Windows.ps1`，实际构建参数以
 
 <div align="center">
   <p>班镜 ClassLens · 让老师更容易找到自己的教学记录。</p>
-  <p><a href="https://github.com/whukkk/ClassLens/releases/latest">下载试用</a> · <a href="docs/新手使用手册.md">查看手册</a> · <a href="https://github.com/whukkk/ClassLens/issues">反馈问题</a></p>
+  <p><a href="https://github.com/whukkk/ClassLens/releases/tag/v0.0.5">查看 v0.0.5 发布说明</a> · <a href="docs/新手使用手册.md">查看手册</a> · <a href="https://github.com/whukkk/ClassLens/issues">反馈问题</a></p>
 </div>
-

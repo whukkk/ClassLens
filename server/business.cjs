@@ -1,14 +1,14 @@
 'use strict';
 const {randomUUID,createHash}=require('node:crypto');
 const createLegacy=require('./business-legacy.cjs');
-const {validateSettingsPatch}=require('./business-store.cjs');
+const {validateSettingsPatch,validateProof,validPracticeUrl,cleanLabel}=require('./business-store.cjs');
 function createBusiness(db){
  const l=createLegacy(db),s=l.store,r=l.rbac;
  let queue=Promise.resolve();
  const fail=(status,message)=>{throw Object.assign(new Error(message),{statusCode:status})};
  const ok=(body,headers)=>({status:200,body,headers});
  const response=(status,error)=>({status,body:{error}});
- const getFile=id=>db.prepare('SELECT id,name,type,size,owner,class_name,subject,created_at FROM business_files WHERE id=?').get(id);
+ const getFile=id=>db.prepare('SELECT id,name,type,size,owner,class_name,subject,created_at,class_names FROM business_files WHERE id=?').get(id);
  const admin=u=>u.role_code==='school_admin';
  const manager=u=>['school_admin','grade_lead','homeroom_teacher'].includes(u.role_code);
  const teacher=u=>['subject_teacher','teacher'].includes(u.role_code);
@@ -42,6 +42,7 @@ function createBusiness(db){
  }
  function addHistory(a,user,kind,st,exam,sub,old,next,reason,extra={}){
   const item={id:'hist_'+randomUUID(),kind,examId:exam.exam_id,examTitle:exam.title,studentUid:st.student_uid,studentName:st.real_name,studentNo:st.student_no,className:st.class_name,gradeName:classGrade(st.class_name),subject:sub,oldScore:old.score,oldStatus:old.status,newScore:next.score,newStatus:next.status,score:next.score,status:next.status,reason,operator:user.user_id,operatorName:user.display_name,createdAt:new Date().toISOString(),...extra};
+  if(kind==='SCORE_DIRECT_UPDATE'||kind==='SCORE_CORRECTION_APPROVED')s.archiveChangedQuestions(a,item,Number(exam.subjects[sub]));
   a.scoreHistory.unshift(item);
   s.appendAuditLog({user,action:kind,resource:item.id,className:st.class_name,subject:sub,detail:JSON.stringify({examId:exam.exam_id,studentUid:st.student_uid,oldScore:old.score,newScore:next.score,oldStatus:old.status,newStatus:next.status,applicationId:extra.applicationId||null})});
   return item;
@@ -115,6 +116,7 @@ function createBusiness(db){
   if(path==='/api/schedules'&&post||/^\/api\/schedules\/[^/]+$/.test(path)&&put){
    if(post||has('topic'))body.topic=bounded(body.topic,200,'课程名称',true);
    if(has('date'))dateField(body.date,'课程日期',true);
+   if(has('time_slot') && typeof body.time_slot==='string')body.time_slot=body.time_slot.trim().replace(/\s*[-–—]\s*/g,'-');
    if(has('time_slot')&&!/^\d{2}:\d{2}\s*[-–—]\s*\d{2}:\d{2}$/.test(body.time_slot||''))fail(400,'时间段请使用 HH:mm-HH:mm');
    if(has('time_slot')){const nums=String(body.time_slot).split(/\s*[-–—]\s*/).map(t=>t.split(':').map(Number));if(nums.some(([h,m])=>h>23||m>59)||nums[0][0]*60+nums[0][1]>=nums[1][0]*60+nums[1][1])fail(400,'课程结束时间必须晚于开始时间')}
    enumField(body.prep_status,['PENDING','READY','DONE'],'备课状态');textFields(['feedback'],50000);
@@ -130,11 +132,13 @@ function createBusiness(db){
    }
   }
   if(/^\/api\/teaching\/preps\/[^/]+$/.test(path)&&put){
+   if(has('topic'))body.topic=bounded(body.topic,200,'教案课题',true);
    enumField(body.status,['DRAFT','REVIEWED','READY'],'教案状态');
    if(body.sections!==undefined){if(!body.sections||typeof body.sections!=='object'||Array.isArray(body.sections))fail(400,'教案正文必须为字段对象');const allowed=['objectives','key_difficulties','warmup','activities','board_design','questions','in_class_practice','layered_homework','reflection_template','followup_plan'];for(const key of Object.keys(body.sections)){if(!allowed.includes(key))fail(400,'不支持的教案正文项');body.sections[key]=bounded(body.sections[key],100000,'教案正文')}}
   }
   if(path==='/api/teaching/assignments'&&post||/^\/api\/teaching\/assignments\/[^/]+$/.test(path)&&put){
    if(post||has('title'))body.title=bounded(body.title,200,'作业标题',true);
+   if(has('tier_type')&&!['分层组合任务','基础巩固','重点提升','综合应用','拓展练习','针对性补练'].includes(body.tier_type))fail(400,'请选择有效的作业分层类型');
    if(has('estimated_minutes'))body.estimated_minutes=integer(body.estimated_minutes,5,1440,'预计分钟数');
    textFields(['learning_goal','tasks_text','answer_guide','check_focus','completion_note'],100000);
   }
@@ -150,7 +154,7 @@ function createBusiness(db){
   if(path==='/api/duties'&&post||/^\/api\/duties\/[^/]+$/.test(path)&&put){if(has('duty_day')){const d=bounded(body.duty_day,40,'值日时间',true),m=d.match(/^(\d{1,2})月(\d{1,2})日$/);if(!/^周[一二三四五六日天]$/.test(d)&&!validDate(d)&&!(m&&Number(m[1])>=1&&Number(m[1])<=12&&Number(m[2])>=1&&Number(m[2])<=new Date(2024,Number(m[1]),0).getDate()))fail(400,'值日日期请选择周一至周日或真实日期');}if(has('completed'))bool(body.completed,'完成情况');textFields(['group_name','rotation_rule'],500)}
   if(path==='/api/collabs'&&post||/^\/api\/collabs\/[^/]+$/.test(path)&&put){if(post||has('title'))body.title=bounded(body.title,200,'协作标题',true);if(has('due_date'))dateField(body.due_date,'协作截止日期',true);enumField(body.status,['OPEN','IN_PROGRESS','FEEDBACK','CLOSED'],'协作状态');textFields(['feedback','shared_scope','description','detail'],50000)}
   if(/^\/api\/students\/[^/]+\/growth-notes$/.test(path)&&post){body.content=bounded(body.content,50000,'成长观察',true);if(has('date'))dateField(body.date,'观察日期',true);if(body.next_check_date){dateField(body.next_check_date,'复查日期',true);const now=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);if(body.next_check_date<(body.date||now))fail(400,'复查日期不能早于观察日期')}textFields(['category'],100)}
-  if(/^\/api\/exams\/[^/]+$/.test(path)&&put){const ex=a.exams.find(e=>e.exam_id===path.split('/')[3]);if(!ex)fail(404,'考试不存在');if(has('title')){body.title=bounded(body.title,100,'考试名称',true);if(a.exams.some(e=>e.exam_id!==ex.exam_id&&e.title===body.title&&e.exam_date===ex.exam_date&&(e.classes||[e.class_name]).some(c=>(ex.classes||[ex.class_name]).includes(c))&&Object.keys(e.subjects||{}).some(sub=>Object.hasOwn(ex.subjects,sub))))fail(409,'同班同日同学科已有该名称考试')};if(has('exam_type'))body.exam_type=bounded(body.exam_type,20,'考试类型',true);for(const k of ['include_in_trend','include_in_term_summary','allow_cross_exam_compare'])if(has(k))bool(body[k],k)}
+  if(/^\/api\/exams\/[^/]+$/.test(path)&&put){const ex=a.exams.find(e=>e.exam_id===path.split('/')[3]);if(!ex)fail(404,'考试不存在');if(has('title')){body.title=bounded(body.title,100,'考试名称',true);if(l.hasExamConflict(a.exams,body.title,ex.exam_date,l.examClassSubjects(ex),ex.exam_id))fail(409,'同班同日同学科已有该名称考试')};if(has('exam_type'))body.exam_type=bounded(body.exam_type,20,'考试类型',true);for(const k of ['include_in_trend','include_in_term_summary','allow_cross_exam_compare'])if(has(k))bool(body[k],k)}
   if(/^\/api\/comms\/[^/]+$/.test(path)&&put){if(has('follow_up_date')&&body.follow_up_date!=='')dateField(body.follow_up_date,'跟进日期',true);if(has('content'))body.content=bounded(body.content,50000,'沟通正文',true);if(has('approved'))bool(body.approved,'审核状态')}
   if(path==='/api/alerts/action'&&put){if(body.due_date)dateField(body.due_date,'截止日期',true);if(body.snooze_until)dateField(body.snooze_until,'重新提醒日期',true);enumField(body.status,['ACTIVE','FOLLOWED','SNOOZED','DISMISSED'],'提醒状态');if(has('note'))body.note=bounded(body.note,2000,'提醒备注')}
   if(path==='/api/interventions'&&post||/^\/api\/interventions\/[^/]+$/.test(path)&&put){if(post||has('measures'))body.measures=bounded(body.measures,50000,'干预措施',true);if(has('intervention_date'))dateField(body.intervention_date,'干预日期',true);enumField(body.status,['ONGOING','EVALUATED','CLOSED','COMPLETED','CANCELLED'],'干预状态');textFields(['teacher_note','expected_goal','intervention_type'],50000)}
@@ -181,7 +185,6 @@ function createBusiness(db){
  const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
  const subjectList=(u,v,cls)=>Object.keys(s.getAnalyticsStore().settings.subjectRules).filter(sub=>r.canAccessClass(v,cls)&&r.canAccessSubject(u,sub)&&r.canAccessSubject(v,sub));
  const activeAccount=id=>!!db.prepare('SELECT 1 FROM account_credentials WHERE user_id=? AND disabled=0').get(id);
- const validateProof=(p,required=false)=>{if(!p){if(required)fail(400,'请上传证明文件');return}const match=/^data:(image\/(?:png|jpeg|webp|gif)|application\/pdf|text\/plain|application\/octet-stream);base64,([a-z0-9+/]+={0,2})$/i.exec(String(p.data||''));if(!p.name||String(p.name).length>255||!match||match[2].length%4===1||!Buffer.from(match[2],'base64').length||Buffer.from(match[2],'base64').length>350*1024)fail(400,'请上传不超过350KB的真实图片、PDF或文本证明文件')};
 
  const scope=(u,c,sub,write=false)=>{
   if(c&&c!=='ALL'&&!r.canAccessClass(u,c))fail(403,'无权访问该班级');
@@ -193,14 +196,21 @@ function createBusiness(db){
  function referenced(id){const refs=fileReferences(id);return refs.exam.length+refs.student.length>0}
  function deleteUnreferenced(id){if(!referenced(id))db.prepare('DELETE FROM business_files WHERE id=?').run(id)}
  function staged(f){return f&&!referenced(f.id)&&Date.now()-Date.parse(f.created_at)>=0&&Date.now()-Date.parse(f.created_at)<=24*60*60*1000}
+ function fileClasses(f){
+  if(!f)return null;
+  try{const list=JSON.parse(f.class_names??'[]');if(!Array.isArray(list)||new Set(list).size!==list.length||list.some(c=>typeof c!=='string'||!s.getAnalyticsStore().classes.includes(c))||f.class_name&&list.length&&(list.length!==1||list[0]!==f.class_name))return null;
+   return list.length?list:f.class_name?[f.class_name]:[];
+  }catch{return null}
+ }
+ const sameClasses=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&new Set(b).size===b.length&&a.every(c=>b.includes(c));
  function fileAccess(u,f){
   if(!f)return false;
   const refs=fileReferences(f.id),a=s.getAnalyticsStore();
   if(refs.exam.length+refs.student.length>1)return false;
   if(f.subject&&!r.canAccessSubject(u,f.subject))return false;
-  if(f.class_name&&!r.canAccessClass(u,f.class_name))return false;
-  if(refs.exam.length){const p=refs.exam[0],e=a.exams.find(x=>x.exam_id===p.examId);return !!e&&Array.isArray(p.classes)&&p.classes.length>0&&p.classes.every(c=>(e.classes||[e.class_name]).includes(c))&&p.classes.every(c=>r.canAccessClass(u,c))&&Object.hasOwn(e.subjects||{},p.subject)&&r.canAccessSubject(u,p.subject)&&(!f.subject||f.subject===p.subject)&&(!f.class_name||p.classes.every(c=>c===f.class_name))}
-  if(refs.student.length){const p=refs.student[0],st=s.getStudentPii(p.studentUid);return !!st&&st.class_name===f.class_name&&p.subject===f.subject&&r.canAccessClass(u,st.class_name)&&r.canAccessSubject(u,p.subject)}
+  const cls=fileClasses(f);if(!cls||cls.some(c=>!r.canAccessClass(u,c)))return false;
+  if(refs.exam.length){const p=refs.exam[0],e=a.exams.find(x=>x.exam_id===p.examId);return !!e&&Array.isArray(p.classes)&&p.classes.length>0&&p.classes.every(c=>(e.classes||[e.class_name]).includes(c))&&p.classes.every(c=>r.canAccessClass(u,c))&&Object.hasOwn(e.subjects||{},p.subject)&&r.canAccessSubject(u,p.subject)&&(!f.subject||f.subject===p.subject)&&(!cls.length||sameClasses(cls,p.classes))}
+  if(refs.student.length){const p=refs.student[0],st=s.getStudentPii(p.studentUid);return !!st&&sameClasses(cls,[st.class_name])&&p.subject===f.subject&&r.canAccessClass(u,st.class_name)&&r.canAccessSubject(u,p.subject)}
   return staged(f)&&(admin(u)||f.owner===u.user_id);
  }
  function validateRecord(u,rec,write){if(!rec)return;scope(u,rec.class_name||rec.className,rec.subject,write);for(const c of rec.classes||[])scope(u,c,rec.subject,write);if(rec.student_uid||rec.studentUid){const st=studentScope(u,rec.student_uid||rec.studentUid),cls=rec.class_name||rec.className;if(cls&&cls!=='ALL'&&st.class_name!==cls)fail(400,'学生不属于所选班级')}}
@@ -208,7 +218,70 @@ function createBusiness(db){
  const collections={
   '/api/schedules':['schedules','schedule_id'],'/api/todos':['todos','todo_id'],'/api/notifications':['notifications','notif_id'],'/api/teaching/plans':['teachingPlans','plan_id'],'/api/teaching/preps':['lessonPreps','prep_id'],'/api/teaching/assignments':['assignments','assignment_id'],'/api/teaching/assessments':['assessments','assessment_id'],'/api/resources':['resources','resource_id'],'/api/leaves':['leaveRequests','leave_id'],'/api/activities':['classActivities','activity_id'],'/api/duties':['dutySchedules','duty_id'],'/api/collabs':['teacherCollabs','collab_id'],'/api/interventions':['interventions','intervention_id'],'/api/comms':['communications','comm_id']
  };
- function validateWrite(u,path,body){
+ // Compare only the fields an editor is saving, inside the same transaction as the write.
+ const editableFields={
+  schedules:['topic','date','time_slot','feedback'],
+  classActivities:['title','date','kind','owner','outline','summary','status'],
+  dutySchedules:['group_name','duty_day','rotation_rule','student_uids'],
+  assignments:['title','tier_type','learning_goal','tasks_text','answer_guide','estimated_minutes','check_focus','completion_note'],
+  lessonPreps:['topic','sections'],
+  todos:['status','due_date','title','priority','blocked_reason'],
+  teacherCollabs:['status','feedback'],
+  communications:['content','approved','workflow_status','follow_up_date']
+ };
+ function matchesOriginal(current,expected){
+  if(typeof current==='string'&&typeof expected?.textDigest==='string'){
+   return createHash('sha256').update(current,'utf8').digest('hex')===expected.textDigest;
+  }
+  return current===expected;
+ }
+ function checkSnapshot(table,rec,body){
+  if((table==='assessments'||table==='lessonPreps')&&Object.hasOwn(body,'expectedRevision')&&
+     (body.expectedRevision??'')!==(rec.revision??''))fail(409,'内容已更新，请重新核对后再操作');
+  const keys=editableFields[table];
+  if(!keys||!Object.hasOwn(body,'expectedFields'))return;
+  const expected=body.expectedFields;
+  if(!expected||typeof expected!=='object'||Array.isArray(expected))fail(400,'原记录信息不完整，请刷新');
+  if(table==='communications'){
+   const conflict=(msg='沟通稿已在其他窗口更新。请先复制要保留的内容，再刷新页面核对。')=>fail(409,msg);
+   if(Object.hasOwn(expected,'content')&&!matchesOriginal(rec.content??'',expected.content))conflict();
+   if((Object.hasOwn(body,'content')||Object.hasOwn(body,'approved')||Object.hasOwn(body,'workflow_status'))&&!Object.hasOwn(expected,'content'))conflict();
+   if(Object.hasOwn(expected,'follow_up_date')&&!matchesOriginal(rec.follow_up_date??'',expected.follow_up_date))conflict('跟进日期已在其他窗口更新，请刷新页面核对。');
+   if(Object.hasOwn(body,'follow_up_date')&&!Object.hasOwn(expected,'follow_up_date'))conflict('跟进日期已在其他窗口更新，请刷新页面核对。');
+   if(Object.hasOwn(expected,'workflow_status')&&!matchesOriginal(rec.workflow_status??'',expected.workflow_status))conflict();
+   if(Object.hasOwn(expected,'approved')&&Boolean(rec.approved)!==Boolean(expected.approved))conflict();
+   return;
+  }
+  if(table==='todos'){
+   const conflict=()=>fail(409,'待办状态或截止日期已在其他窗口更新，请刷新后核对。');
+   if(Object.hasOwn(expected,'status')&&!matchesOriginal(rec.status??'',expected.status))conflict();
+   if(Object.hasOwn(expected,'due_date')&&!matchesOriginal(rec.due_date??'',expected.due_date))conflict();
+   if(Object.hasOwn(body,'status')&&!Object.hasOwn(expected,'status'))conflict();
+   if(Object.hasOwn(body,'due_date')&&!Object.hasOwn(expected,'due_date'))conflict();
+   return;
+  }
+  if(table==='teacherCollabs'){
+   const conflict=()=>fail(409,'协作事项已有新反馈或状态已更新。请先复制要保留的内容，再取消并刷新页面核对。');
+   if(Object.hasOwn(expected,'status')&&!matchesOriginal(rec.status??'',expected.status))conflict();
+   if(Object.hasOwn(expected,'feedback')&&!matchesOriginal(rec.feedback??'',expected.feedback))conflict();
+   if((Object.hasOwn(body,'status')||Object.hasOwn(body,'feedback'))&&(!Object.hasOwn(expected,'status')||!Object.hasOwn(expected,'feedback')))conflict();
+   return;
+  }
+  const conflict=()=>fail(409,'其他窗口已修改同一项。请先复制要保留的内容，再取消并刷新页面核对。');
+  for(const key of keys){
+   if(!Object.hasOwn(body,key))continue;
+   if(!Object.hasOwn(expected,key))conflict();
+   if(key==='sections'){
+    for(const field of Object.keys(body.sections||{})){
+     if(!Object.hasOwn(expected.sections||{},field)||!matchesOriginal(rec.sections?.[field]??'',expected.sections[field]))conflict();
+    }
+   }else if(key==='student_uids'){
+    const members=value=>Array.isArray(value)?JSON.stringify([...value].sort()):null;
+    if(members(rec[key])!==members(expected[key]))conflict();
+   }else if(!matchesOriginal(rec[key]??'',expected[key]))conflict();
+  }
+ }
+ function validateWrite(u,path,body,method){
   validateRecord(u,path==='/api/alerts/action'&&body.className==='ALL'?{...body,className:undefined}:body,true);
   const cls=body.className||body.class_name||body.targetClass||body.target_class;
   for(const x of ['className','class_name','targetClass','target_class'])if(body[x]&&!(path==='/api/alerts/action'&&body[x]==='ALL'))scope(u,body[x],null,true);
@@ -222,10 +295,14 @@ function createBusiness(db){
    if(!rec)fail(404,'记录不存在');
    validateRecord(u,rec,true);
    // Scoped supervisory access remains available, but peer accounts cannot mutate personal teaching records.
-   if(['todos','schedules','teachingPlans','lessonPreps','assignments','assessments','communications'].includes(table)&&!admin(u)&&rec.created_by!==u.user_id){
+   if(['todos','schedules','teachingPlans','lessonPreps','assignments','assessments','communications','interventions'].includes(table)&&!admin(u)&&rec.created_by!==u.user_id){
     const owner=s.getUser(rec.created_by),ranks={grade_lead:3,homeroom_teacher:2,subject_teacher:1,teacher:1};
     if(!owner||!(ranks[u.role_code]>ranks[owner.role_code]))fail(403,'仅记录创建者或所属上级管理员可以修改');
    }
+   if(method==='DELETE' && ['schedules','todos','dutySchedules','teachingPlans'].includes(table)
+      && Object.hasOwn(body,'expectedDeleteRevision') && body.expectedDeleteRevision!==(rec.revision??''))
+    fail(409,'这条记录已更新，未删除。请核对最新内容。');
+   checkSnapshot(table,rec,body);
    const originalClass=rec.class_name||rec.className;
    if(originalClass&&cls&&originalClass!==cls)fail(400,'不能在修改记录时重新指定班级');
    for(const uid of [...(rec.student_uids||[]),...(body.studentUids||body.student_uids||[])]){const st=studentScope(u,uid);if(originalClass&&originalClass!=='ALL'&&st.class_name!==originalClass)fail(400,'学生不属于记录班级')}
@@ -238,12 +315,20 @@ function createBusiness(db){
   // Legacy business create operations store snake_case fields. The public gateway also
   // accepts camelCase for class/student selection; normalize before any validation or
   // persistence so a selected class cannot silently fall back to a different one.
-  if(method==='POST'&&['/api/todos','/api/duties','/api/activities','/api/interventions','/api/collabs','/api/leaves','/api/schedules','/api/teaching/plans','/api/teaching/preps/draft','/api/teaching/assignments','/api/teaching/assessments'].includes(path)){
+  const dutyEdit=method==='PUT'&&/^\/api\/duties\/[^/]+$/.test(path);
+  if(dutyEdit||method==='POST'&&['/api/todos','/api/duties','/api/activities','/api/interventions','/api/collabs','/api/leaves','/api/schedules','/api/teaching/plans','/api/teaching/preps/draft','/api/teaching/assignments','/api/teaching/assessments'].includes(path)){
    for(const [canonical,alias,label] of [['class_name','className','班级'],['student_uid','studentUid','学生'],['student_uids','studentUids','学生列表']]){
     if(!Object.hasOwn(body,alias))continue;
     if(Object.hasOwn(body,canonical)&&JSON.stringify(body[canonical])!==JSON.stringify(body[alias]))fail(400,label+'字段不一致，请重新选择');
     body[canonical]=body[alias];
    }
+  }
+  if(dutyEdit || method==='POST' && path==='/api/duties'){
+   const ids=body.student_uids;
+   if(!dutyEdit || Object.hasOwn(body,'student_uids')){
+    if(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=='string'||!id.trim())||new Set(ids).size!==ids.length)fail(400,'请选择不重复的值日学生');
+   }
+   if(!dutyEdit || Object.hasOwn(body,'group_name'))body.group_name=bounded(body.group_name,500,'值日小组',true);
   }
   scope(user,q.className||q.class_name,q.subject);if(path==='/api/attendance'&&method==='GET'){if(q.date)dateField(q.date,'考勤日期',true);if(q.session&&(q.session.includes('|')||q.session.length>80))fail(400,'考勤时段无效')}
   let ids=[];if(q.examIds){try{ids=JSON.parse(q.examIds)}catch{ids=q.examIds.split(',')}}if(!Array.isArray(ids))fail(400,'考试选择无效');for(const examId of [q.examId,...ids,body.examId,body.baseline_exam_id,...(Array.isArray(body.examIds)?body.examIds:[])].filter(Boolean)){
@@ -255,7 +340,7 @@ function createBusiness(db){
 
   if(teacher(user)&&(['/api/class-weekly-report'].includes(path)||path.startsWith('/api/reports/')&&['class_weekly_internal','class_weekly_public','parent_meeting'].includes(q.type)))fail(403,'班级综合事务报告仅班级管理员及上级查看');
   if(path.startsWith('/api/students/')&&!path.startsWith('/api/students/roster')){const id=path.split('/')[3];if(id)studentScope(user,id)}
-  if(write){if(!admin(user)&&(!user.allowed_classes.length||!user.allowed_subjects.length))fail(403,'请先由管理员配置班级和学科权限');validateWrite(user,path,body);writeValidation(method,path,body,a,user)}
+  if(write){if(!admin(user)&&(!user.allowed_classes.length||!user.allowed_subjects.length))fail(403,'请先由管理员配置班级和学科权限');validateWrite(user,path,body,method);writeValidation(method,path,body,a,user)}
   if((/^\/api\/(data|versions)(\/|$)/.test(path)||(/^\/api\/(settings|exams)(\/|$)/.test(path)&&write))&&!admin(user))fail(403,'此操作需要校方管理员权限');
   if(path.startsWith('/api/rbac/users')&&write)fail(403,'请使用安全账号管理接口');
   if(path==='/api/rbac/users'&&method==='GET')return ok({currentUser:user,users:[user],roles:r.ROLE_DEFINITIONS,...auditPage(a,user,q)});
@@ -329,9 +414,14 @@ function createBusiness(db){
     const cls=String(body.className||row.class_name||'').trim();if(!cls||cls==='ALL')fail(400,'复用前请选择具体班级');
     scope(user,cls,null,true);if(row.class_name&&row.class_name!=='ALL'&&row.class_name!==cls)fail(403,'文档仅允许在已绑定班级复用');
     if(body.studentUid&&studentScope(user,body.studentUid).class_name!==cls)fail(400,'绑定学生不属于当前文档班级');
-    const res=await l.router.routeApi(rawUrl,{method,body:{...body,className:cls},authenticatedUser:user});return {status:res.status,body:await res.json()};
+    const examTitle=bounded(body.examTitle??'',200,'考试名称');
+    const res=await l.router.routeApi(rawUrl,{method,body:{...body,className:cls,examTitle},authenticatedUser:user});
+    if(res.status<400)s.appendAuditLog({user,action:'RESOURCE_REUSE',resource:row.resource_id,className:cls,subject:row.subject});
+    return {status:res.status,body:await res.json()};
    }
    if(!editable)fail(403,'仅文档创建者或校方管理员可修改');
+   if(method==='DELETE'&&!resourceRoute[2] && Object.hasOwn(body,'expectedDeleteRevision')
+      && body.expectedDeleteRevision!==String(row.version||1))fail(409,'文档已更新，未删除。请核对最新内容。');
    if(method==='DELETE'&&!resourceRoute[2]){a.resources=a.resources.filter(x=>x.resource_id!==row.resource_id);s.appendAuditLog({user,action:'RESOURCE_DELETE',resource:row.resource_id,className:row.class_name,subject:row.subject});return ok({ok:true})}
    if(method==='PUT'&&!resourceRoute[2]){
     if(body.expectedVersion!==undefined&&Number(body.expectedVersion)!==Number(row.version||1))fail(409,'文档已更新，请刷新后修改');
@@ -381,7 +471,7 @@ function createBusiness(db){
    if(teacher(user)&&scenario.scope==='class')fail(403,'班级家校沟通稿仅班级管理员及上级可创建');
    const st=scenario.scope==='student'?studentScope(user,body.studentUid):null;if(st&&st.class_name!==cls)fail(400,'学生不属于所选班级');if(!st&&body.studentUid)fail(400,'班级沟通稿不能指定个人');
    const subject=user.allowed_subjects.includes('*')?'ALL':(body.subject||user.allowed_subjects[0]);if(!subject||(subject!=='ALL'&&!r.canAccessSubject(user,subject)))fail(403,'无权查看所选学科');
-   const now=new Date().toISOString(),audit=l.auditor.auditCommunicationText(content,{targetStudentUid:st?.student_uid||null,isParentFacing:true});
+   const now=new Date().toISOString(),audit=l.auditor.auditCommunicationText(content,{targetStudentUid:st?.student_uid||null,isParentFacing:true,user,className:cls});
    const rec={comm_id:'cm_'+randomUUID(),exam_id:ex.exam_id,class_name:cls,student_uid:st?.student_uid||null,student_name:st?.real_name||cls+' 全班家长',subject,scenario:scenario.id,scenario_label:scenario.label,style:style.id,style_label:style.label,options:{},content,versions:[{version:1,style:style.label,generationMode:'TEACHER_CONFIRMED_TEXT',content,createdAt:now}],evidence:{examTitle:ex.title},audit,workflow_status:'待审核',approved:false,follow_up_date:'',generation_mode:'TEACHER_CONFIRMED_TEXT',llm_notice:'教师确认保存，尚待审核',desensitized:false,created_by:user.user_id,updated_by:user.display_name,updated_at:now};
    a.communications.unshift(rec);s.appendAuditLog({user,action:'COMM_DRAFT_SAVE',resource:rec.comm_id});return ok(rec);
   }
@@ -392,7 +482,7 @@ function createBusiness(db){
   }
   if(path==='/api/classes'&&method==='GET')return ok({classes:a.classes.filter(c=>r.canAccessClass(user,c))});
   if(path==='/api/classes'&&method==='POST'){
-   if(!admin(user))fail(403,'仅管理员可登记班级');const n=String(body.name||'').trim();if(!n||n.length>100||n.includes('|')||n==='ALL'||n==='*')fail(400,'请输入有效班级名称');if(a.classes.includes(n))fail(409,'班级已存在');a.classes.push(n);s.appendAuditLog({user,action:'CLASS_CREATE',resource:n});return ok({ok:true,classes:a.classes});
+   if(!admin(user))fail(403,'仅管理员可登记班级');const n=String(body.name||'').trim();if(!cleanLabel(body.name)||n.length>100||n.includes('|')||n==='ALL'||n==='*')fail(400,'请输入有效班级名称');if(a.classes.includes(n))fail(409,'班级已存在');a.classes.push(n);s.appendAuditLog({user,action:'CLASS_CREATE',resource:n});return ok({ok:true,classes:a.classes});
   }
   if(path==='/api/students/roster'&&method==='GET')return ok({students:s.listAllStudentsPii().filter(st=>r.canAccessClass(user,st.class_name)&&(q.className===undefined||q.className==='ALL'||q.className===st.class_name))});
   if(path==='/api/students/roster'&&method==='POST'){if(!manager(user))fail(403,'仅班级管理员及上级可登记学生名册');if(!body.className)fail(400,'请选择班级');scope(user,body.className,null,true);const x=s.upsertStudentPii({realName:body.name,studentNo:body.no,className:body.className,gradeName:gradeFromClass(body.className,body.gradeName)});s.appendAuditLog({user,action:'STUDENT_REGISTER',resource:x.record.student_uid,className:body.className});return ok({ok:true,student:x.record})}
@@ -400,26 +490,30 @@ function createBusiness(db){
   if(subRoute){const [_,uid,kind,rid]=subRoute,st=studentScope(user,uid),table=kind==='papers'?'studentPapers':'studentPractices';const items=a[table];
    if(method==='GET')return ok({[kind]:items.filter(x=>x.studentUid===uid&&r.canAccessSubject(user,x.subject)&&(kind!=='papers'||fileAccess(user,getFile(x.id))))});
    if(method==='POST'&&!rid){const subject=String(body.subject||'').trim();if(!subject||subject==='ALL')fail(400,'请选择学科');scope(user,st.class_name,subject,true);let item;
-    if(kind==='papers'){const f=getFile(body.id);if(!f||!staged(f)||f.owner!==user.user_id||!fileAccess(user,f)||f.class_name!==st.class_name||f.subject!==subject||f.name!==body.name||f.size!==Number(body.size)||items.some(x=>x.id===f.id))fail(400,'请先上传与学生班级及学科一致的附件');item={id:f.id,name:f.name,type:f.type,size:f.size,subject}}
-    else{const title=String(body.title||'').trim(),questionType=String(body.questionType||'').trim(),content=String(body.content||'').trim(),sourceUrl=String(body.sourceUrl||'');if(!title||!questionType||title.length>200||questionType.length>200||content.length>100000||sourceUrl&&!/^https?:\/\//i.test(sourceUrl))fail(400,'训练题型或内容无效');item={id:'practice_'+randomUUID(),title,questionType,content,sourceUrl,subject}}
+    if(kind==='papers'){const f=getFile(body.id);if(!f||!staged(f)||f.owner!==user.user_id||!fileAccess(user,f)||!sameClasses(fileClasses(f),[st.class_name])||f.subject!==subject||f.name!==body.name||f.size!==Number(body.size)||items.some(x=>x.id===f.id))fail(400,'请先上传与学生班级及学科一致的附件');item={id:f.id,name:f.name,type:f.type,size:f.size,subject}}
+    else{const title=String(body.title||'').trim(),questionType=String(body.questionType||'').trim(),content=String(body.content||'').trim(),sourceUrl=String(body.sourceUrl||'');if(!title||!questionType||title.length>200||questionType.length>200||content.length>100000||!validPracticeUrl(sourceUrl))fail(400,'训练题型或内容无效');item={id:'practice_'+randomUUID(),title,questionType,content,sourceUrl,subject}}
     Object.assign(item,{studentUid:uid,owner:user.user_id,createdAt:new Date().toISOString()});items.push(item);s.appendAuditLog({user,action:'STUDENT_'+kind.toUpperCase()+'_CREATE',resource:item.id});return ok({ok:true,[kind==='papers'?'paper':'practice']:item});
    }
    if(method==='DELETE'&&rid){const i=items.findIndex(x=>x.id===rid&&x.studentUid===uid);if(i<0)fail(404,'记录不存在');const item=items[i];scope(user,st.class_name,item.subject,true);if(!admin(user)&&item.owner!==user.user_id)fail(403,'仅创建者或管理员可删除');items.splice(i,1);if(kind==='papers')deleteUnreferenced(rid);return ok({ok:true})}
    fail(405,'操作不支持');
   }
   if(path==='/api/files'&&method==='POST'){
-   const id=String(body.id||'p_'+randomUUID()),name=String(body.name||'').trim().replace(/[\/\r\n]/g,'_'),type=String(body.type||'application/octet-stream'),c=String(body.className||''),sub=String(body.subject||'');
+   const id=String(body.id||'p_'+randomUUID()),name=String(body.name||'').trim().replace(/[\/\r\n]/g,'_'),type=String(body.type||'application/octet-stream'),legacyClass=String(body.className||''),sub=String(body.subject||'');
    if(!/^p_[a-z0-9_-]{8,100}$/i.test(id)||!name||name.length>255||!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(type))fail(400,'附件信息无效');
-   if(!admin(user)&&(!c||c==='ALL'||!sub||sub==='ALL'))fail(403,'请指定授权的具体班级与学科');
+   const explicit=Object.hasOwn(body,'classes'),classes=explicit?body.classes:(legacyClass?[legacyClass]:[]);
+   if(!Array.isArray(classes)||new Set(classes).size!==classes.length||classes.some(c=>typeof c!=='string'||!c||c==='ALL'||c==='*'||!a.classes.includes(c))||explicit&&(!classes.length||legacyClass&&(classes.length!==1||classes[0]!==legacyClass)))fail(400,'附件班级范围无效或冲突');
+   if(!admin(user)&&(!classes.length||!sub||sub==='ALL'))fail(403,'请指定授权的具体班级与学科');
    if(sub&&!Object.hasOwn(a.settings.subjectRules,sub))fail(400,'请选择已登记学科');
-   scope(user,c,sub,true);if(getFile(id))fail(409,'附件已存在');
+   for(const cls of classes)scope(user,cls,sub,true);scope(user,null,sub,true);
+   const c=classes.length===1?classes[0]:'';
+   if(getFile(id))fail(409,'附件已存在');
    // Quotas count all unattached uploads, including expired ones; use DELETE to clean them.
    const bound=new Set([...a.v45ExamPapers,...a.studentPapers].map(x=>x.id)),stagedRows=db.prepare('SELECT id,owner,created_at,size FROM business_files').all().filter(x=>!bound.has(x.id));
    const pending=stagedRows.filter(x=>x.owner===user.user_id);
    if(pending.length>=30||pending.reduce((n,x)=>n+x.size,0)>=120*1024*1024)fail(429,'暂存附件已达上限，请移除未使用附件后重试');
    let raw=String(body.data||'');if(raw.startsWith('data:'))raw=raw.slice(raw.indexOf(',')+1);
    if(!raw||raw.length>17*1024*1024||!/^[A-Za-z0-9+/]+={0,2}$/.test(raw))fail(400,'附件编码或大小不正确');const content=Buffer.from(raw,'base64');if(!content.length||content.length>12*1024*1024)fail(400,'附件不能超过12MB');if(pending.reduce((n,x)=>n+x.size,0)+content.length>120*1024*1024)fail(429,'暂存附件总容量已达120MB，请移除未使用附件');
-   db.prepare('INSERT INTO business_files VALUES(?,?,?,?,?,?,?,?,?)').run(id,name,type,content.length,user.user_id,c,sub,new Date().toISOString(),content);return ok({ok:true,file:{id,name,type,size:content.length}});
+   db.prepare('INSERT INTO business_files(id,name,type,size,owner,class_name,subject,created_at,content,class_names) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,name,type,content.length,user.user_id,c,sub,new Date().toISOString(),content,JSON.stringify(classes));return ok({ok:true,file:{id,name,type,size:content.length}});
   }
   if(/^\/api\/files\/[^/]+$/.test(path)){
    const id=path.split('/')[3],f=getFile(id);if(!f)fail(404,'附件不存在');if(method!=='DELETE'&&!fileAccess(user,f))fail(403,'无权访问该附件');
@@ -427,10 +521,9 @@ function createBusiness(db){
    if(method==='DELETE'){if(!admin(user)&&f.owner!==user.user_id)fail(403,'无权删除附件');if(a.v45ExamPapers.some(p=>p.id===id)||a.studentPapers.some(p=>p.id===id))fail(409,'请先移除考试中的附件');db.prepare('DELETE FROM business_files WHERE id=?').run(id);return ok({ok:true})}
   }
   if(method==='POST'&&['/api/todos','/api/duties','/api/activities','/api/interventions','/api/collabs','/api/teaching/assessments'].includes(path)){const cls=body.class_name||body.className;if(!cls||cls==='ALL')fail(400,'请选择具体班级');for(const uid of [body.student_uid,...(body.student_uids||[])].filter(Boolean)){if(studentScope(user,uid).class_name!==cls)fail(400,'学生不属于所选班级')}}
-  if(path==='/api/attendance'&&method==='POST'){if(!body.className||body.className==='ALL')fail(400,'请选择具体点名班级');if(body.date&&!validDate(body.date)||body.session&&String(body.session).includes('|'))fail(400,'日期或考勤时段无效');if(!Array.isArray(body.marks)||!body.marks.length)fail(400,'请选择需要登记的学生');const seen=new Set();for(const m of body.marks){const st=studentScope(user,m.student_uid);if(st.class_name!==body.className||seen.has(m.student_uid)||!['UNRECORDED','PRESENT','LATE','EARLY_LEAVE','LEAVE','ABSENT','PENDING'].includes(m.status))fail(400,'学生班级、重复记录或点名状态无效');seen.add(m.student_uid);const existing=a.attendance?.[body.className+'|'+(body.date||new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10))+'|'+(body.session||'早自习/全日')]?.marks?.[m.student_uid];if(existing?.leave_id&&a.leaveRequests.some(l=>l.leave_id===existing.leave_id&&!l.returned)&&m.status!=='LEAVE')fail(409,'该学生有有效请假审批，需先确认返校，不可覆盖联动考勤')}}
+  if(path==='/api/attendance'&&method==='POST'){if(!body.className||body.className==='ALL')fail(400,'请选择具体点名班级');if(body.date&&!validDate(body.date)||body.session&&String(body.session).includes('|'))fail(400,'日期或考勤时段无效');if(!Array.isArray(body.marks)||!body.marks.length)fail(400,'请选择需要登记的学生');const seen=new Set();for(const m of body.marks){const st=studentScope(user,m.student_uid);if(st.class_name!==body.className||seen.has(m.student_uid)||!['UNRECORDED','PRESENT','LATE','EARLY_LEAVE','LEAVE','ABSENT','PENDING'].includes(m.status))fail(400,'学生班级、重复记录或点名状态无效');seen.add(m.student_uid);const existing=a.attendance?.[body.className+'|'+(body.date||new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10))+'|'+(body.session||'早自习/全日')]?.marks?.[m.student_uid];if(Object.hasOwn(m,'expectedStatus')&&m.expectedStatus!==(existing?.status||'UNRECORDED'))fail(409,'考勤已由其他窗口更新，请核对后重试');if(existing?.leave_id&&a.leaveRequests.some(l=>l.leave_id===existing.leave_id&&!l.returned)&&m.status!=='LEAVE')fail(409,'该学生有有效请假审批，需先确认返校，不可覆盖联动考勤')}}
   if(path==='/api/collabs'&&method==='POST'){const target=effectiveRecipient(s.getUser(body.to_user_id));if(!target||target.user_id===user.user_id||!activeAccount(target.user_id))fail(400,'请选择真实且可登录的其他协作教师账号');const cls=body.class_name||body.className,shared=subjectList(user,target,cls),sub=body.subject||shared[0];if(!shared.includes(sub))fail(403,'协作教师未获得相应班级或学科授权');body.subject=sub}
   if(/^\/api\/collabs\/[^/]+$/.test(path)&&method==='PUT'){const item=a.teacherCollabs.find(c=>c.collab_id===path.split('/')[3]);if(!item||(!admin(user)&&![item.from_user_id,item.to_user_id].includes(user.user_id)))fail(403,'仅协作双方或管理员可更新事项')}
-  if(path==='/api/duties'&&method==='POST'){if(!String(body.group_name||'').trim()||!Array.isArray(body.student_uids)||!body.student_uids.length||new Set(body.student_uids).size!==body.student_uids.length)fail(400,'请填写值日小组并选择不重复的真实学生')}
   if(/^\/api\/duties\/[^/]+$/.test(path)&&method==='DELETE'){const id=path.split('/')[3];a.dutySchedules=a.dutySchedules.filter(x=>x.duty_id!==id);s.appendAuditLog({user,action:'DUTY_DELETE',resource:id});return ok({ok:true})}
   if(/^\/api\/leaves\/[^/]+$/.test(path)&&method==='PUT'&&(body.returned!==true||body.status&&body.status!=='RETURNED'))fail(400,'请假状态只能通过确认返校操作更新');
   if(path==='/api/leaves'&&method==='POST'){enumField(body.leave_type,['事假','病假','病假(仅简述)','病假（仅简述）','公假'],'请假类型');validateProof(body.proof);const start=body.start_date,end=body.end_date||start;if(!validDate(start)||!validDate(end)||end<start||Date.parse(end)-Date.parse(start)>365*86400000)fail(400,'请填写有效请假起止日期，最长366天')}
@@ -479,7 +572,7 @@ function createBusiness(db){
    return ok({ok:true,count:pending.length,examId:exam.exam_id})
   }
   if(path==='/api/v45/intake/save'&&method==='POST'&&teacher(user)&&body.newStudents?.length)fail(403,'请先联系班级管理员登记学生名册');
-  if(path==='/api/v45/intake/save'&&method==='POST')for(const paper of body.papers||[]){const f=getFile(paper.id);if(!f||!staged(f)||f.owner!==user.user_id||!fileAccess(user,f)||f.name!==paper.name||f.size!==Number(paper.size)||f.subject&&f.subject!==paper.subject||f.class_name&&(body.classes||[]).some(c=>c!==f.class_name))fail(400,'请上传与考试班级及学科一致的真实试卷附件')}
+  if(path==='/api/v45/intake/save'&&method==='POST')for(const paper of body.papers||[]){const f=getFile(paper.id),cls=fileClasses(f);if(!f||!cls||!staged(f)||f.owner!==user.user_id||!fileAccess(user,f)||f.name!==paper.name||f.size!==Number(paper.size)||f.subject&&f.subject!==paper.subject||(!cls.length?!admin(user):!sameClasses(cls,body.classes)))fail(400,'请上传与考试班级及学科一致的真实试卷附件')}
   if(path==='/api/import/preview'&&method==='POST'){if(typeof body.text!=='string'||!body.text.trim()||body.text.length>8*1024*1024)fail(400,'请选择有效 CSV 文件');const preview=l.importer.parseScoreFilePreview(body.text,String(body.fileName||'成绩.csv'),body.sheetName||null,body.customMapping||null);
    if(!admin(user)){for(const row of preview.rows||[]){if(row.className&&(!actualClass(user,row.className)))fail(403,'导入文件包含未授权班级');for(const sub of Object.keys(row.subjectCells||{}))if(!actualSubject(user,sub))fail(403,'导入文件包含未授权学科');}}
    return ok(preview)}
@@ -498,12 +591,14 @@ function createBusiness(db){
     if(!cls||cls==='ALL'||!String(row.studentNo||'').trim()||!String(row.realName||'').trim()||!title||title.length>200||!validDate(date))fail(400,'成绩行必须填写真实姓名、学号、班级、考试名称及有效日期');
     if(row.subjectCells&&typeof row.subjectCells==='object'&&!Array.isArray(row.subjectCells)&&Object.values(row.subjectCells).length&&Object.values(row.subjectCells).every(c=>c?.status==='UNRECORDED')){if((row.questionCells||[]).some(c=>c?.score!==null&&c?.score!==''&&c?.score!==undefined))fail(400,'未录入正式成绩不可录入小题');row.include=false;continue}
     scope(user,cls,null,true);row.gradeName=gradeFromClass(cls,row.gradeName);if(teacher(user)){const existing=s.listAllStudentsPii().find(st=>st.student_no===String(row.studentNo).trim()&&st.class_name===cls&&st.real_name===String(row.realName).trim());if(!existing)fail(403,'请先联系班级管理员登记学生名册')}const key=JSON.stringify([String(row.studentNo).trim(),title,date]);if(keys.has(key))fail(400,'存在重复成绩行');keys.add(key);
-    const groupKey=JSON.stringify([title,date]),g=groups.get(groupKey)||{title,date,classes:new Set(),subjects:new Map(meta)};groups.set(groupKey,g);g.classes.add(cls);
+    const groupKey=JSON.stringify([title,date]),g=groups.get(groupKey)||{title,date,classes:new Set(),subjects:new Map(meta),recordedSubjects:new Set(),classSubjects:new Map()};groups.set(groupKey,g);g.classes.add(cls);
     for(const [sub,cell] of Object.entries(row.subjectCells||{})){
      if(!cell||typeof cell!=='object'||Array.isArray(cell)||cell.fullScore!==undefined&&!numeric(cell.fullScore))fail(400,'成绩单元格或满分无效');const full=Number(cell.fullScore??g.subjects.get(sub)??s.getSubjectRule(sub).fullScore);checkSub(sub,full);scope(user,cls,sub,true);
      if(g.subjects.has(sub)&&g.subjects.get(sub)!==full)fail(400,'同次考试同一学科满分不一致');g.subjects.set(sub,full);
      if(!['PRESENT','ABSENT','EXEMPT','NO_SUBMIT','UNRECORDED'].includes(cell.status))fail(400,'请修正无效成绩状态后导入');
-     if(cell.status==='UNRECORDED'){if(cell.score!==null&&cell.score!==''&&cell.score!==undefined)fail(400,'未录入成绩不能包含实际分值');continue}includedRecords++;
+     if(cell.status==='UNRECORDED'){if(cell.score!==null&&cell.score!==''&&cell.score!==undefined)fail(400,'未录入成绩不能包含实际分值');continue}includedRecords++;g.recordedSubjects.add(sub);
+     if(!g.classSubjects.has(cls))g.classSubjects.set(cls,new Set());
+     g.classSubjects.get(cls).add(sub);
      if(cell.status==='PRESENT'&&(!numeric(cell.score)||Number(cell.score)<0||Number(cell.score)>full))fail(400,'成绩超出满分');
     }
     if(!Object.keys(row.subjectCells||{}).length)fail(400,'每名学生至少选择一门学科成绩');
@@ -518,7 +613,16 @@ function createBusiness(db){
     for(const [sub,t] of questionTotals){const total=Number(row.subjectCells[sub].score),full=g.subjects.get(sub);if(t.full-full>1e-8||t.score-total>1e-8||(t.full-t.score)-(full-total)>1e-8)fail(400,'累计小题得分/失分与正式总分矛盾，请核对实际试卷')}
    }
    if(!includedRecords)fail(400,'没有实际成绩或明确的考试状态可以导入');
-   for(const g of groups.values())if(a.exams.some(e=>e.title===g.title&&e.exam_date===g.date&&(e.classes||[e.class_name]).some(c=>g.classes.has(c))&&Object.keys(e.subjects||{}).some(sub=>g.subjects.has(sub))))fail(409,'该班级已存在同名、同日、同学科考试；请补录或提交成绩修正');
+   for(const g of groups.values())if(l.hasExamConflict(a.exams,g.title,g.date,Object.fromEntries(g.classSubjects),body.mergeExamId))fail(409,'该班级已存在同名、同日、同学科考试，请补录或提交成绩修正');
+   if(body.mergeExamId!==undefined){
+    const ex=a.exams.find(e=>e.exam_id===body.mergeExamId),g=groups.values().next().value;
+    if(!manager(user)||!ex||groups.size!==1||ex.title!==g.title||ex.exam_date!==g.date||
+       !(ex.classes||[ex.class_name]).every(c=>actualClass(user,c))||!Object.keys(ex.subjects).every(sub=>actualSubject(user,sub)))fail(400,'请由有完整班级和学科权限的管理员确认同场考试');
+    for(const sub of g.recordedSubjects)if(Object.hasOwn(ex.subjects,sub)&&Number(ex.subjects[sub])!==g.subjects.get(sub))fail(400,'同场考试的学科满分不一致');
+    // Merged exams can have different subject sets in each class.
+    const roster=new Map(s.listAllStudentsPii().map(st=>[st.student_uid,st.class_name]));
+    if(a.scores.some(r=>r.exam_id===ex.exam_id&&g.classSubjects.get(roster.get(r.student_uid))?.has(r.subject)))fail(409,'该班级已存在同名、同日、同学科考试，请补录或提交成绩修正');
+   }
   }
   if(path==='/api/import/template')return download('班镜标准成绩模板.csv','text/csv;charset=utf-8',l.importer.buildStandardTemplateCsv());
   if(path==='/api/data/clear'&&method==='POST'){s.clearAllData(user);db.exec('DELETE FROM business_files');return ok({ok:true})}
@@ -545,7 +649,15 @@ function createBusiness(db){
   const res=await l.router.routeApi(rawUrl,{method,body,authenticatedUser:user});
   const data=await res.json();
   if(res.ok&&path==='/api/v45/intake/context')data.questionScores=q.examId?l.analytics.validQuestionRows(q.examId,{user,className:q.className||'ALL',subject:q.subject||'ALL'}).map(x=>({uid:x.student_uid,subject:x.subject,questionNo:x.question_no,questionType:x.question_type,knowledgePoint:x.knowledge_point,score:x.score,fullScore:x.full_score})):[];
-  if(res.ok&&data.plan&&(path==='/api/teaching/plans'||path.startsWith('/api/teaching/plans/'))&&['POST','PUT'].includes(method)){const row=a.teachingPlans.find(p=>p.plan_id===data.plan.plan_id);if(row){row.revision=randomUUID();data.plan.revision=row.revision}}
+  // Stamp the stored row and its response together, including legacy records on first edit.
+  if(res.ok && (method==='POST'||method==='PUT')){
+   for(const [base,field] of [['/api/teaching/plans','plan'],['/api/todos','todo'],['/api/schedules','schedule'],['/api/duties','duty']]){
+    if(!data[field] || !(path===base || path.startsWith(base+'/')))continue;
+    const [table,key]=collections[base];
+    const row=a[table].find(item=>item[key]===data[field][key]);
+    if(row){row.revision=randomUUID();data[field].revision=row.revision}
+   }
+  }
 
 
   if(path==='/api/v45/papers'&&Array.isArray(data.papers))data.papers=data.papers.filter(p=>fileAccess(user,getFile(p.id))).map(p=>({...p,classes:p.classes.filter(c=>r.canAccessClass(user,c))}));
@@ -555,15 +667,32 @@ function createBusiness(db){
   if(path.startsWith('/api/v45/papers/')&&method==='DELETE'&&res.ok)deleteUnreferenced(path.split('/')[4]);
   return {status:res.status,body:data};
  }
+ // These explicitly reviewed GET handlers do not modify business records. Unlike report
+ // export, restore and writes they need no transaction snapshot or DB serialization.
+ // They are still queued to read one coherent state after earlier write requests.
+ const pureReadPaths=new Set(['/api/search','/api/students','/api/analysis/compare-classes','/api/reports/preview','/api/todos','/api/comms','/api/workbench/summary','/api/analysis/class','/api/alerts','/api/interventions']);
  function route(method,url,body={},auth){
   const run=async()=>{
    const stored=s.getUser(auth?.user_id||auth?.id||'');if(!stored)return response(401,'请登录');
    const u=auth?.role_code&&Array.isArray(auth.allowed_classes)&&Array.isArray(auth.allowed_subjects)?{...stored,...auth}:stored;
    const role=r.ROLE_DEFINITIONS[u.role_code];if(!role)return response(403,'角色未授权');
-   const user={...u,allowed_classes:admin(u)?u.allowed_classes:u.allowed_classes.filter(c=>c!=='*'),perms:role};const previous=s.getState();let began=false;
+   const user={...u,allowed_classes:admin(u)?u.allowed_classes:u.allowed_classes.filter(c=>c!=='*'),perms:role};
+    const methodName=String(method).toUpperCase(),routePath=new URL(url,'http://localhost').pathname;
+    if(methodName==='GET'&&pureReadPaths.has(routePath)&&!(body&&Object.keys(body).length)){
+      // Legacy assertions can append denial logs prior to throwing; retain existing
+      // gateway semantics (rollback any such logs, record one sanitized denial).
+      const logs=s.getAnalyticsStore().auditLogs.slice();
+      let result;
+      try{s.begin();l.setCurrentUser(user,true);result=await inner(methodName,url,{},user)}
+      catch(e){result=response(e.statusCode||400,e.message||'操作失败')}
+      finally{s.getAnalyticsStore().auditLogs=logs;s.endRead();l.setCurrentUser(null)}
+      if(result.status===403)try{s.appendAuditLog({user,action:'ACCESS_DENIED',resource:routePath,result:'DENY',detail:'服务端权限检查已拒绝'});s.persist()}catch{}
+      return result;
+    }
+    const previous=s.getState();let began=false;
    try{
-    db.exec('SAVEPOINT business_request');began=true;s.begin();l.setCurrentUser(user);
-    const methodName=String(method).toUpperCase(),routePath=new URL(url,'http://localhost').pathname,cleanBody=body&&typeof body==='object'?structuredClone(body):{};
+    db.exec('SAVEPOINT business_request');began=true;s.begin();l.setCurrentUser(user,methodName==='GET'&&routePath==='/api/reports/export');
+    const cleanBody=body&&typeof body==='object'?structuredClone(body):{};
     const actionRoutes={'/api/todos':{kind:'todos',id:'todo_id',key:'todo'},'/api/teaching/plans':{kind:'teachingPlans',id:'plan_id',key:'plan'},'/api/teaching/preps/draft':{kind:'lessonPreps',id:'prep_id',key:'prep'},'/api/comms/draft':{kind:'communications',id:'comm_id',raw:true}};
     let idem=null,result;
     if(Object.hasOwn(cleanBody,'ai_action_id')){

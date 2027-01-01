@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-xlsx-qa-') as t:
       pg.locator('#nav-list [data-view=scores]').click();pg.locator('#import-dropzone').wait_for()
       fp=tmp/'formula.xlsx';mkxlsx(fp,'formula')
       def formula():
-        calls=[];pg.on('request',lambda r:calls.append(r.url) if '/api/import/preview' in r.url else None);pick(pg,fp);expect(pg.locator('body')).to_contain_text('公式',timeout=10000);assert not calls,'invalid formula reached server';return 'formula not evaluated; friendly reject'
+        calls=[];pg.on('request',lambda r:calls.append(r.url) if '/api/import/preview' in r.url else None);pick(pg,fp);sheet(pg);expect(pg.locator('body')).to_contain_text('公式',timeout=10000);assert not calls,'invalid formula reached server';return 'formula not evaluated; friendly reject'
       step('formula workbook rejected without pretending imported',formula)
       fp=tmp/'date.xlsx';mkxlsx(fp,'date')
       def dateworkbook():

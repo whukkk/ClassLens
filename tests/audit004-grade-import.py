@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-xlsx-qa-') as t:
       step('actual XLSX choose sheet and endpoint preview',workbook)
       def stale():
         invalid=tmp/'invalid.xlsx';mkxlsx(invalid,'formula')
-        pick(pg,invalid);expect(pg.locator('body')).to_contain_text('公式',timeout=10000)
+        pick(pg,invalid);sheet(pg);expect(pg.locator('body')).to_contain_text('公式',timeout=10000)
         expect(pg.get_by_role('button',name='确认入库',exact=True)).to_have_count(0)
         assert not pg.locator('#import-preview-container').inner_text().strip()
         return 'invalid file cannot leave previous preview available'
@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-xlsx-qa-') as t:
       pg.locator('#nav-list [data-view=scores]').click();pg.locator('#import-dropzone').wait_for()
       fp=tmp/'formula.xlsx';mkxlsx(fp,'formula')
       def formula():
-        calls=[];pg.on('request',lambda r:calls.append(r.url) if '/api/import/preview' in r.url else None);pick(pg,fp);expect(pg.locator('body')).to_contain_text('公式',timeout=10000);assert not calls,'invalid formula reached server';return 'formula not evaluated; friendly reject'
+        calls=[];pg.on('request',lambda r:calls.append(r.url) if '/api/import/preview' in r.url else None);pick(pg,fp);sheet(pg);expect(pg.locator('body')).to_contain_text('公式',timeout=10000);assert not calls,'invalid formula reached server';return 'formula not evaluated; friendly reject'
       step('formula workbook rejected without pretending imported',formula)
       fp=tmp/'date.xlsx';mkxlsx(fp,'date')
       def dateworkbook():
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-xlsx-qa-') as t:
       step('Excel 1904 date epoch and numeric score zero',epoch1904)
       def fictitious():
         fp=tmp/'fake-date.xlsx';mkxlsx(fp,'date');w=openpyxl.load_workbook(fp);w.worksheets[1]['F2']=60;w.worksheets[1]['F2'].number_format='yyyy-mm-dd';w.save(fp)
-        pick(pg,fp);expect(pg.locator('body')).to_contain_text('无效的 Excel 日期')
+        pick(pg,fp);sheet(pg);expect(pg.locator('body')).to_contain_text('无效的 Excel 日期')
         expect(pg.get_by_role('button',name='确认入库',exact=True)).to_have_count(0)
         return 'fictitious 1900 February 29 rejected; previous draft invalidated'
       step('Excel fictitious serial day 60 rejected',fictitious)

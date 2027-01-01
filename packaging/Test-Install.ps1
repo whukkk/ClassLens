@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param([string]$ZipPath,[string]$EvidenceDir)
 $ErrorActionPreference='Stop'
-if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-V5-Windows-x64.zip'}
+if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.5-Windows-x64.zip'}
 if(!$EvidenceDir){$EvidenceDir=Join-Path $PSScriptRoot 'evidence'}
 $zipHash=(Get-FileHash -LiteralPath $ZipPath).Hash
 $extract=Join-Path $env:TEMP ('ClassLensInstallSource-'+[guid]::NewGuid().ToString('N'))

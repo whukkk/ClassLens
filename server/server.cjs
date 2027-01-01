@@ -130,7 +130,7 @@ const server=http.createServer(async(req,res)=>{
     if(origin&&origin!=='http://'+hostname)return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&['cross-site','same-site'].includes(fetchSite))return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&/%(?:2f|5c|00)/i.test(url.pathname))return fail(res,400,'无效接口地址。','BAD_URL');
-    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.4'});
+    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.5'});
     if(!url.pathname.startsWith('/api/')){if(req.method!=='GET'&&req.method!=='HEAD')return fail(res,405,'不支持此请求方式。','METHOD_NOT_ALLOWED');return staticFile(req,res,url);}
     user=auth.session(req);verifyExpectedActor(req,user);
     const mutation=req.method!=='GET'&&req.method!=='HEAD';if(mutation&&origin!=='http://'+hostname){res.setHeader('Connection','close');req.resume();return fail(res,403,'状态变更须来自当前工作台。','ORIGIN_REQUIRED');}

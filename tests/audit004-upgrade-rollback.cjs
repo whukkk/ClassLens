@@ -5,6 +5,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {spawn}=require('node:child_process');
 const old=path.resolve(process.argv[2]||''),candidate=path.resolve(process.argv[3]||'');
 assert(fs.existsSync(path.join(old,'server/server.cjs'))&&fs.existsSync(path.join(candidate,'server/server.cjs'))&&old!==candidate,'pass distinct old/new package roots');
+function readVersion(p){
+ const file=fs.existsSync(path.join(p,'package-info.json'))?'package-info.json':'package.json';
+ const version=JSON.parse(fs.readFileSync(path.join(p,file),'utf8').replace(/^\uFEFF/,'')).version;
+ assert.match(version,/^\d+\.\d+\.\d+$/);return version;
+}
+const oldVer=readVersion(old),newVer=readVersion(candidate);assert.notEqual(oldVer,newVer);
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'ClassLens-upgrade-rehearsal-'));
 const live=path.join(root,'live'),snapshot=path.join(root,'snapshot'),rollback=path.join(root,'rollback');
 const password='Fixture!'+crypto.randomBytes(15).toString('hex'),secret='fixture-key-'+crypto.randomBytes(8).toString('hex');
@@ -71,12 +77,12 @@ function checksums(dir){return Object.fromEntries(fs.readdirSync(dir).filter(n=>
 (async()=>{try{
  model=http.createServer(async(req,res)=>{if(req.headers.authorization!=='Bearer '+secret){res.writeHead(401);return res.end()}if(req.url==='/v1/models'){res.setHeader('content-type','application/json');return res.end('{"data":[{"id":"fixture"}]}')}for await(const chunk of req){}res.setHeader('content-type','application/json');res.end('{"choices":[{"message":{"content":"fixture-response"},"finish_reason":"stop"}]}')});
  await new Promise(r=>model.listen(0,'127.0.0.1',r));modelPort=model.address().port;
- await start(old,live);assert.equal((await get('/api/health')).version,'0.0.3');await seed();await verify('0.0.3');await stop();assert(!fs.existsSync(path.join(live,'server.lock')));
+ await start(old,live);assert.equal((await get('/api/health')).version,oldVer);await seed();await verify(oldVer);await stop();assert(!fs.existsSync(path.join(live,'server.lock')));
  fs.cpSync(live,snapshot,{recursive:true,errorOnExist:true}); const original=checksums(snapshot);
  for(const n of ['classlens.sqlite3','ai.sqlite3','events.sqlite3','model-master-key.dpapi','.classlens-managed'])assert(original[n],n+' missing in full snapshot');pass('旧版正常停机后完成完整同账户数据目录快照');
- await start(candidate,live);await verify('0.0.4');await stop();assert(!fs.existsSync(path.join(live,'server.lock')));
+ await start(candidate,live);await verify(newVer);await stop();assert(!fs.existsSync(path.join(live,'server.lock')));
  fs.cpSync(snapshot,rollback,{recursive:true,errorOnExist:true});assert.deepEqual(checksums(rollback),original);
- await start(old,rollback);await verify('0.0.3');await stop();assert.deepEqual(checksums(snapshot),original);
+ await start(old,rollback);await verify(oldVer);await stop();assert.deepEqual(checksums(snapshot),original);
  pass('独立还原副本能够重新使用旧版；快照本身未被改写');
  console.log('SUMMARY PASS='+passes+'; isolated fixture only; no customer data');
 }catch(e){console.error(e.message.replaceAll(secret,'[REDACTED]').replaceAll(password,'[REDACTED]'));process.exitCode=1}finally{try{await stop()}catch{}if(model){model.closeAllConnections();await new Promise(r=>model.close(r))}}})();

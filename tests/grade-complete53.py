@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='classlens-grade-complete-') as tmp,sync
   d.get_by_role('button',name='上传成绩表').click();picker=p.locator('dialog[open]').last
   picker.locator('input[type=file]').set_input_files({'name':'真实成绩.xlsx','mimeType':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','buffer':buf.getvalue()})
   picker.get_by_role('button',name='确认上传').click()
-  picker=p.get_by_role('dialog',name='选择成绩工作表');picker.locator('select').select_option(label='本次成绩 · 4 行');picker.get_by_role('button',name='读取选中工作表').click()
+  picker=p.get_by_role('dialog',name='选择成绩工作表');picker.locator('select').select_option(label='本次成绩');picker.get_by_role('button',name='读取选中工作表').click()
   expect(d.get_by_label('同学甲 数学')).to_have_value('80')
   d.get_by_role('button',name='下一步').click()
   with p.expect_response(lambda r:r.url.endswith('/api/v45/intake/save') and r.request.method=='POST') as rr:d.get_by_role('button',name='保存并分析').click()

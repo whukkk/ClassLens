@@ -26,7 +26,7 @@ const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCA
 const appearance={theme:'custom',background:'#112233',accent:'#334455',customBackground:'#112233',customAccent:'#334455',glass:61,wallKind:'custom',wall:image,wallStrength:43};
 (async()=>{try{
  await start();
- assert.equal((await get('/api/health')).data.version,'0.0.4');
+ assert.equal((await get('/api/health')).data.version,require('../package.json').version);
  await get('/api/auth/preferences',null,401,'AUTH_REQUIRED');
  await put('/api/auth/preferences',{key:'sidebarHidden',value:true,expectedUserId:'none'},null,401,'AUTH_REQUIRED');
  const first=await post('/api/auth/setup',{username:'school53',displayName:'验收校方',organization:'验收虚构学校',classNames:['旧一班'],...pc});

@@ -65,7 +65,7 @@ foreach($name in @('用户手册.md','部署与维护说明.md','模型接入与
  $src=Join-Path $root "docs\$name"
  if(Test-Path -LiteralPath $src -PathType Leaf){New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force|Out-Null; Copy-Item -LiteralPath $src -Destination (Join-Path $stage 'docs')}
 }
-@{product='ClassLens';version='0.0.4';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
+@{product='ClassLens';version='0.0.5';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
 $manifest=Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object{
  $rel=$_.FullName.Substring($stage.Length+1).Replace('\','/')
  "$( (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
@@ -73,7 +73,7 @@ $manifest=Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|
 $manifest|Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'Verify-Package.ps1') -PackageRoot $stage
 $portable=Join-Path $dist 'portable'
-$zipPath=Join-Path $dist 'ClassLens-V5-Windows-x64.zip'
+$zipPath=Join-Path $dist 'ClassLens-v0.0.5-Windows-x64.zip'
 $tag=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipTmp=Join-Path $dist ('ClassLens-'+$tag+'.zip.tmp')

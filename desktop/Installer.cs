@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Linq;
@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("ClassLens Setup")]
 [assembly: AssemblyProduct("班镜 ClassLens")]
 [assembly: AssemblyDescription("班镜安装程序")]
-[assembly: AssemblyVersion("0.0.4.0")]
-[assembly: AssemblyFileVersion("0.0.4.0")]
+[assembly: AssemblyVersion("0.0.5.0")]
+[assembly: AssemblyFileVersion("0.0.5.0")]
 
 static class Installer {
-    public const string Version="0.0.4";
+    public const string Version="0.0.5";
     const string Manifest="SHA256SUMS.txt";
     public sealed class Result {
         public string target;
@@ -277,7 +277,7 @@ sealed class SetupForm:Form {
         FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ClientSize=new Size(550,325);
         Font=new Font("Microsoft YaHei UI",10);BackColor=Color.FromArgb(239,246,250);ForeColor=Color.FromArgb(28,65,86);
         try{Icon=new Icon(Path.Combine(source,"desktop","icon.ico"));}catch{}
-        var heading=new Label(){Text="安装班镜 ClassLens 0.0.4",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
+        var heading=new Label(){Text="安装班镜 ClassLens 0.0.5",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
         var details=new Label(){Text="安装程序会校验并复制完整软件，在桌面和开始菜单创建快捷方式。\n无需管理员权限、Node.js 或其他开发工具。\n已有教学数据和旧版本文件不会被覆盖。",AutoSize=false,Location=new Point(26,75),Size=new Size(500,78)};
         var path=new Label(){Text="安装位置："+Installer.DefaultFolder(),AutoSize=false,Location=new Point(26,151),Size=new Size(500,52),ForeColor=Color.FromArgb(67,94,108)};
         message=new Label(){Text="准备就绪，点击安装。",AutoSize=false,Location=new Point(26,207),Size=new Size(500,45)};

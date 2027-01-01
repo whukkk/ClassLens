@@ -166,7 +166,11 @@ function workbook(zip,strict=false){
  const lines=[],result=[];
  for(const sheet of visible){
   const relationAttr=Object.keys(sheet).find(k=>k.endsWith(':id'));const id=sheet['r:id']??sheet[relationAttr];
-  const target=relation.get(id);if(!target||!(/^(?:\/xl\/)?worksheets\/[A-Za-z0-9_.-]+\.xml$/).test(target))reject('XLSX 工作表路径不受支持或使用了外部链接。');
+  // OPC allows the harmless leading relative dot segment. Strip only
+  // leading "./" before applying our existing, worksheet-only allowlist;
+  // do not resolve traversal, URLs, encoded separators, or archive entry names.
+  const rawTarget=relation.get(id),target=typeof rawTarget==='string'?rawTarget.replace(/^(?:\.\/)+/,''):'';
+  if(!target||!(/^(?:\/xl\/)?worksheets\/[A-Za-z0-9_.-]+\.xml$/).test(target))reject('XLSX 工作表路径不受支持或使用了外部链接。');
   const path=target.startsWith('/')?target.slice(1):'xl/'+target;
   const xml=oneChild(read(path),'worksheet',true),sheetName=(sheet.name||'未命名').slice(0,160);
   const colRanges=directElements(oneChild(xml,'cols'),'col').map(e=>attrs(e.attrs)).filter(x=>['1','true'].includes(x.hidden)).map(x=>[Number(x.min),Number(x.max)]);
