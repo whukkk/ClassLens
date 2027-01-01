@@ -7,7 +7,7 @@ const TTL=12*60*60*1000, WINDOW=10*60*1000, MAX_FAILURES=6, REGISTER_REQUEST_LIM
 const digest=x=>crypto.createHash('sha256').update(x).digest('hex');
 function err(status,message,code){const e=new Error(message);e.status=status;e.code=code;throw e;}
 function text(x,max=120){return typeof x==='string'?x.trim().slice(0,max):'';}
-function username(raw){const v=text(raw,100).normalize('NFKC').toLowerCase();if(!/^[\p{L}\p{N}_.-]{3,48}$/u.test(v))err(400,'用户名须为 3–48 位字母、数字、下划线或短横线。','INVALID_USERNAME');return v;}
+function username(raw){const v=text(raw,100).normalize('NFKC').toLowerCase();if(!/^[\p{L}\p{N}_.-]{2,48}$/u.test(v))err(400,'登录昵称须为 2–48 位字母、数字、下划线或短横线。','INVALID_USERNAME');return v;}
 function password(raw,confirmation,userName=''){
  if(typeof raw!=='string'||Array.from(raw).length<3||raw.length>256||!raw.trim())err(400,'请设置至少 3 个字符、且不超过 256 位的密码。学校生产使用建议至少 12 字符。','INVALID_PASSWORD');
  if(raw!==confirmation)err(400,'两次输入的新密码不一致。','PASSWORD_MISMATCH');
@@ -32,11 +32,127 @@ function token(req){const match=String(req.headers.cookie||'').split(/;\s*/).fin
 function cookie(value,maxAge=TTL/1000){return cookieName+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+maxAge;}
 const subset=(xs,ys)=>Array.isArray(xs)&&Array.isArray(ys)&&xs.every(x=>ys.includes(x));
 const distinct=(xs)=>[...new Set(xs)];
-function createAuth({db,business,log,preferences}){
+function createAuth({db,business,log,preferences,personal=false}){
  const q=sql=>db.prepare(sql),dummySalt=crypto.randomBytes(16),fakeHash=derive('not-an-account-password',dummySalt);
  let mutationQueue=Promise.resolve();
  function transaction(fn){db.exec('SAVEPOINT auth_mutation');try{const v=fn();db.exec('RELEASE auth_mutation');return v}catch(e){db.exec('ROLLBACK TO auth_mutation; RELEASE auth_mutation');business.reload?.();throw e}}
  const count=()=>q('SELECT COUNT(*) AS n FROM account_credentials').get().n;
+ function normalizeContact(value){
+  const v=typeof value==='string'?value.trim().normalize('NFKC').toLowerCase():'';
+  if(/^(?:\+86)?1[3-9]\d{9}$/.test(v))return v.slice(-11);
+  if(v.length<=254&&v.split('@')[0].length<=64&&!v.includes('..')&&/^[a-z0-9_+-](?:[a-z0-9._+-]*[a-z0-9_+-])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(v))return v;
+  err(400,'请输入有效的中国大陆手机号或邮箱地址。','INVALID_CONTACT');
+ }
+ function contactOf(id){return q('SELECT address,verified FROM account_contacts WHERE user_id=?').get(id)}
+ function checkAlias(value,id){
+  if(q('SELECT 1 FROM account_contacts WHERE address=? AND user_id<>?').get(value,id))err(409,'此登录标识已被使用，请换一个。','IDENTIFIER_EXISTS');
+ }
+ function saveContact(id,raw,verified=0){
+  if(raw===undefined||raw==='')return;
+  const address=normalizeContact(raw);checkAlias(address,id);
+  if(q('SELECT 1 FROM account_credentials WHERE username=? AND user_id<>?').get(address,id))err(409,'此登录标识已被使用，请换一个。','IDENTIFIER_EXISTS');
+  q('INSERT INTO account_contacts(user_id,address,verified) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET address=excluded.address,verified=excluded.verified').run(id,address,verified);
+ }
+// Codes live only in memory and are bound to one address, account, purpose and password revision.
+ const codes=new Map();
+ const codeKey=crypto.randomBytes(32);
+ function verifier(key,code){return crypto.createHmac('sha256',codeKey).update(key+'|'+code).digest()}
+ function delivery(){
+  try{
+   const url=new URL(process.env.CLASSLENS_CODE_URL||'');
+   if(url.protocol==='https:'&&!url.username&&!url.password&&process.env.CLASSLENS_CODE_TOKEN)
+    return {url,token:process.env.CLASSLENS_CODE_TOKEN};
+  }catch{}
+  return null;
+ }
+ function recoveryAccount(address){
+  return q("SELECT c.* FROM account_credentials c JOIN account_contacts m ON c.user_id=m.user_id JOIN account_access a ON a.user_id=c.user_id WHERE m.address=? AND m.verified=1 AND c.disabled=0 AND a.status='enabled'").get(address);
+ }
+ function codeId(purpose,address,row){
+  return digest(JSON.stringify([purpose,address,row.user_id,Buffer.from(row.salt).toString('hex'),access(row.user_id).updated_at]));
+ }
+ function invalidCode(){err(400,'验证码无效或已过期，请重新申请。','INVALID_CODE')}
+ function consumeCode(id,code){
+  const item=codes.get(id);
+  if(!item||item.until<Date.now()){codes.delete(id);invalidCode()}
+  if(!crypto.timingSafeEqual(verifier(id,typeof code==='string'?code.trim():''),item.proof)){
+    if(++item.failures>=5)codes.delete(id);
+    invalidCode();
+  }
+  codes.delete(id);
+ }
+ async function confirmOwner(user,b){
+  if(!user)err(401,'请先登录。','AUTH_REQUIRED');
+  const key=digest('password:'+user.user_id);
+  if(attempts(key)>=MAX_FAILURES)err(429,'请稍后重试。','RATE_LIMIT');
+  const row=q('SELECT * FROM account_credentials WHERE user_id=?').get(user.user_id);
+  const input=verifyInput(b.currentPassword);
+  if(!input.valid||!crypto.timingSafeEqual(await deriveAsync(input.value,Buffer.from(row.salt)),Buffer.from(row.password_hash))){
+    fail(key);err(400,'当前密码不正确。','BAD_CREDENTIALS');
+  }
+  return row;
+ }
+ async function contactFlow(req,res,user,op,b){
+  if(op==='contact'&&req.method==='GET'){
+   if(!user)err(401,'请先登录。','AUTH_REQUIRED');
+   const info=contactOf(user.user_id);
+   return {address:info?.address||'',verified:!!info?.verified,configured:!!delivery()};
+  }
+  if(req.method!=='POST')err(405,'请求方式不支持。','METHOD_NOT_ALLOWED');
+  const address=normalizeContact(b.contact),bind=op==='contact'||(op==='code'&&b.purpose==='bind');
+  const purpose=bind?'bind':'reset',provider=delivery();
+  if(!provider)err(409,'尚未配置短信或邮件发送服务，请联系上级管理员重设密码。','DELIVERY_UNAVAILABLE');
+  const source=digest(req.socket.remoteAddress||'local');
+  consumeRegisterQuota(res,'verification:'+source,45);
+  const row=bind?await confirmOwner(user,b):recoveryAccount(address);
+  const id=row&&codeId(purpose,address,row);
+  if(op==='code'){
+   consumeRegisterQuota(res,'deliver:'+source,18);
+   const result={ok:true,message:bind?'请查收验证码，5 分钟内有效。':'若该联系方式已验证且账号可用，验证码将发送至该地址，5 分钟内有效。'};
+   if(!row)return result;
+   if(bind){
+    checkAlias(address,row.user_id);
+    if(q('SELECT 1 FROM account_credentials WHERE username=? AND user_id<>?').get(address,row.user_id))err(409,'该登录标识已被使用。','IDENTIFIER_EXISTS');
+   }
+   consumeRegisterQuota(res,'channel:'+digest(address),5);
+   for(const [k,v] of codes)if(v.until<=Date.now())codes.delete(k);
+   if(codes.get(id)?.sent>Date.now()-60000)return result;
+   const code=String(crypto.randomInt(1000000)).padStart(6,'0');
+   try{
+    const response=await fetch(provider.url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
+     headers:{'Content-Type':'application/json','Authorization':'Bearer '+provider.token},
+     body:JSON.stringify({channel:address.includes('@')?'email':'sms',purpose,to:address,code,expiresIn:300})});
+    await response.body?.cancel();
+    if(!response.ok)throw Error('delivery');
+   }catch{err(400,'验证码发送服务暂时不可用，请稍后重试。','DELIVERY_FAILED')}
+   codes.set(id,{proof:verifier(id,code),sent:Date.now(),until:Date.now()+300000,failures:0});
+   return result;
+  }
+  if(!id)invalidCode();
+  if(bind){
+   if(session(req)?.user_id!==row.user_id)err(401,'请重新登录。','AUTH_REQUIRED');
+   consumeCode(id,b.code);
+   transaction(()=>{
+    saveContact(row.user_id,address,1);
+    q('UPDATE account_access SET updated_at=MAX(updated_at+1,?) WHERE user_id=?').run(Date.now(),row.user_id);
+    revoke(row.user_id);audit(user,user,'CONTACT_VERIFY');
+    createSession(row.user_id,res,req);
+   });
+   return {ok:true};
+  }
+  const next=password(b.newPassword,b.confirmPassword,row.username);
+  consumeCode(id,b.code);
+  const hashed=await material(next);
+  transaction(()=>{
+   const current=recoveryAccount(address);
+   if(!current||codeId('reset',address,current)!==id)invalidCode();
+   q('UPDATE account_credentials SET salt=?,password_hash=? WHERE user_id=?').run(hashed.salt,hashed.hash,row.user_id);
+   revoke(row.user_id);
+   q('DELETE FROM login_attempts WHERE identity=?').run(digest('user:'+row.username));
+   audit(rawUser(row.user_id),rawUser(row.user_id),'PASSWORD_RECOVERY');
+  });
+  return {ok:true};
+ }
  function actualClassNames(){return list(business.getAuthMetadata?.().classes||business.getState().analytics.classes,10000)}
  function actualSubjects(){return (business.getAuthMetadata?.().subjects||Object.keys(business.getState().analytics.settings.subjectRules||{})).filter(s=>s!=='ALL'&&s!=='*')}
  function groupRows(){const actual=new Set(actualClassNames());return q('SELECT class_name,grade_name FROM auth_grade_classes ORDER BY grade_name,class_name').all().filter(x=>actual.has(x.class_name))}
@@ -71,7 +187,7 @@ function createAuth({db,business,log,preferences}){
  function requireRoot(user){if(user?.role_code!=='school_admin')err(403,'此操作仅限校方管理员。','FORBIDDEN')}
  function manageable(actor,target){
   if(!actor||!target||actor.user_id===target.user_id||!rank[actor.role_code]||!rank[target.role_code]||rank[actor.role_code]<=rank[target.role_code])return false;
-  if(actor.role_code==='school_admin'){const grouped=groupMap(),grants=list(target.allowed_grades);return target.role_code==='grade_lead'||!!access(target.user_id)?.strict_scope&&list(target.allowed_classes,10000).some(c=>!grouped.has(c)||!grants.includes(grouped.get(c)))}
+  if(actor.role_code==='school_admin')return true;
   if(actor.role_code!=='grade_lead'&&actor.role_code!=='homeroom_teacher')return false;
   if(actor.role_code==='homeroom_teacher'&&!['subject_teacher','teacher'].includes(target.role_code))return false;
   const rawClasses=list(target.allowed_classes,10000);
@@ -101,6 +217,7 @@ function createAuth({db,business,log,preferences}){
   return {user_id:id,org_id:'org_local',display_name:name,role_code:role,role_name:roles[role],allowed_classes:classes,allowed_subjects:subs,allowed_grades:gs};
  }
  function insertCredential(id,u,{salt,hash},status,actor,strict=1){
+  checkAlias(u,id);
   try{q('INSERT INTO account_credentials(user_id,username,salt,password_hash,disabled,created_at) VALUES(?,?,?,?,?,?)').run(id,u,salt,hash,status==='enabled'?0:1,Date.now())}
   catch(e){if(String(e.message).includes('UNIQUE'))err(409,'用户名已存在。','USERNAME_EXISTS');throw e}
   q('INSERT INTO account_access(user_id,status,strict_scope,approval_reason,approved_by,approved_at,updated_at) VALUES(?,?,?,?,?,?,?)')
@@ -137,6 +254,28 @@ function createAuth({db,business,log,preferences}){
  async function handleInner(req,res,user,url,b){
   b=b&&typeof b==='object'?b:{};const m=req.method,p=url.pathname;
   if(!p.startsWith('/api/auth/'))return null;
+  if(personal){
+   if(p==='/api/auth/offline'&&m==='POST'){
+    let id=q("SELECT user_id FROM account_credentials WHERE username='local-workspace'").get()?.user_id;
+    if(!id){
+     if(count())err(409,'离线数据目录不匹配。','OFFLINE_MISMATCH');
+     id=crypto.randomUUID();
+     const account=makeUser({displayName:'离线工作区'},id,true);
+     const secret=await material(crypto.randomBytes(40).toString('hex'));
+     transaction(()=>{
+      insertCredential(id,'local-workspace',secret,'enabled',account);
+      business.initOrganization({name:'个人离线工作区',classNames:['我的班级']});
+      business.upsertUser(account);
+      q('INSERT INTO auth_grade_classes(class_name,grade_name) VALUES(?,?)').run('我的班级','本地年级');
+     });
+    }
+    createSession(id,res,req);
+    return {ok:true,offline:true};
+   }
+   if(p==='/api/auth/status'&&m==='GET')return {needsSetup:false,offline:true,authenticated:!!user,user:user?{...user,offline:true}:null};
+   if(!['/api/auth/preferences','/api/auth/logout','/api/auth/grades','/api/auth/registration-options'].includes(p))err(403,'离线工作区不管理学校账号。','OFFLINE_ONLY');
+  }
+  if(['/api/auth/contact','/api/auth/code','/api/auth/reset'].includes(p))return contactFlow(req,res,user,p.split('/').pop(),b);
   if(m==='GET'&&p==='/api/auth/status')return {needsSetup:count()===0,authenticated:!!user,user:user||null};
   if(m==='GET'&&p==='/api/auth/registration-options')return count()===0?{grades:[],classes:[],subjects:[],unassignedClasses:[]}:options(user);
   if(m==='POST'&&p==='/api/auth/setup'){
@@ -146,11 +285,13 @@ function createAuth({db,business,log,preferences}){
    if(!name)err(400,'请填写学校名称。','INVALID_ORGANIZATION');
    const grade=b.gradeName||b.grade_name?gradeName(b.gradeName||b.grade_name):null,id=crypto.randomUUID(),account=makeUser(b,id,true);
    const hashed=await material(pw);
-   transaction(()=>{if(count()!==0)err(409,'系统已完成初始化，请直接登录。','ALREADY_SETUP');insertCredential(id,u,hashed,'enabled',account);business.initOrganization({name,classNames:classes});business.upsertUser(account);if(grade)for(const c of classes)q('INSERT INTO auth_grade_classes(class_name,grade_name) VALUES(?,?)').run(c,grade);audit(account,account,'SCHOOL_SETUP')});
+   transaction(()=>{if(count()!==0)err(409,'系统已完成初始化，请直接登录。','ALREADY_SETUP');insertCredential(id,u,hashed,'enabled',account);saveContact(id,b.contact);business.initOrganization({name,classNames:classes});business.upsertUser(account);if(grade)for(const c of classes)q('INSERT INTO auth_grade_classes(class_name,grade_name) VALUES(?,?)').run(c,grade);audit(account,account,'SCHOOL_SETUP')});
    createSession(id,res,req);log('AUTH_SETUP',{user_id:id,status:201});return {ok:true,user:publicUser(id)};
   }
   if(m==='POST'&&p==='/api/auth/register'){
    if(count()===0)err(409,'请由校方先完成本机初始化。','SETUP_REQUIRED');
+   if(b.role_code!=='grade_lead')err(400,'仅开放年级组长申请，其他账号请由管理员开通。','INVALID_ROLE');
+   normalizeContact(b.contact);
    const source=digest(req.socket.remoteAddress||'local');consumeRegisterQuota(res,'register:requests:'+source,REGISTER_REQUEST_LIMIT);
    const u=username(b.username),pw=password(b.password,b.confirmPassword,u),id=crypto.randomUUID();
    makeUser(b,id); // Validate before hashing and re-check inside the transaction.
@@ -167,15 +308,16 @@ function createAuth({db,business,log,preferences}){
      const archived=q('UPDATE account_credentials SET username=?,disabled=1 WHERE user_id=? AND username=? AND password_hash=?')
        .run('rejected:'+prior.user_id,prior.user_id,u,prior.password_hash);
      if(!archived.changes)taken();
-     revoke(prior.user_id);
+     revoke(prior.user_id);q('DELETE FROM account_contacts WHERE user_id=?').run(prior.user_id);
     }
     const submitted=makeUser(b,id);
-    insertCredential(id,u,hashed,'pending',null);business.upsertUser(submitted);audit(submitted,submitted,'ACCOUNT_REQUEST')
+    insertCredential(id,u,hashed,'pending',null);saveContact(id,b.contact);business.upsertUser(submitted);audit(submitted,submitted,'ACCOUNT_REQUEST')
    });
    log('AUTH_REGISTER',{user_id:id,status:201});return {ok:true,status:'pending',user_id:id};
   }
   if(m==='POST'&&p==='/api/auth/login'){
-   const raw=text(b.username,100).normalize('NFKC').toLowerCase(),input=verifyInput(b.password);
+   const alias=text(b.username,255).normalize('NFKC').toLowerCase().replace(/^\+86(?=1[3-9]\d{9}$)/,'');
+   const raw=q('SELECT c.username FROM account_credentials c JOIN account_contacts a ON c.user_id=a.user_id WHERE a.address=?').get(alias)?.username||alias,input=verifyInput(b.password);
    const identity=digest('user:'+raw),source='ip:'+digest(req.socket.remoteAddress||'local');
    if(attempts(identity)>=MAX_FAILURES)err(429,'尝试次数过多，请 10 分钟后重试。','RATE_LIMIT');
    const sourceLimited=attempts(source)>=MAX_FAILURES*4;
@@ -225,7 +367,7 @@ function createAuth({db,business,log,preferences}){
   if(p==='/api/auth/users'&&m==='POST'){
    const u=username(b.username),pw=password(b.password,b.confirmPassword,u),id=crypto.randomUUID(),account=makeUser(b,id);
    requireManage(user,account);if(q('SELECT 1 FROM account_credentials WHERE username=?').get(u))err(409,'用户名已存在。','USERNAME_EXISTS');const hashed=await material(pw);
-   transaction(()=>{requireManage(session(req),account);insertCredential(id,u,hashed,'enabled',user);business.upsertUser(account);audit(user,account,'ACCOUNT_CREATE')});
+   transaction(()=>{requireManage(session(req),account);insertCredential(id,u,hashed,'enabled',user);saveContact(id,b.contact);business.upsertUser(account);audit(user,account,'ACCOUNT_CREATE')});
    log('AUTH_ACCOUNT_CREATE',{user_id:user.user_id,status:201});
    return {ok:true,user:safeAccount(q('SELECT user_id,username,disabled FROM account_credentials WHERE user_id=?').get(id),user)};
   }
@@ -233,7 +375,7 @@ function createAuth({db,business,log,preferences}){
   if(match&&(m==='PUT'||m==='DELETE')){
    const id=match[1],row=q('SELECT * FROM account_credentials WHERE user_id=?').get(id),old=rawUser(id),a=access(id);
    if(!row||!old||!a){if(user.role_code==='school_admin')err(404,'找不到此账号。','NOT_FOUND');err(403,'只能管理授权范围内的下级账号。','FORBIDDEN')}requireManage(user,old);
-   if(user.role_code==='school_admin'&&old.role_code!=='grade_lead'&&(m!=='DELETE'&&(!(b.status==='disabled'||b.disabled===true)||Object.keys(b).some(k=>!['status','disabled','approval_reason'].includes(k)))))err(403,'校方仅可停用失去年级归属的下级账号，其他操作由新归属上级办理。','FORBIDDEN');
+
    if(b.role_code&&b.role_code!==old.role_code)err(403,'不得通过修改账号提升或变更身份。','ROLE_IMMUTABLE');
    if(a.status==='rejected')err(400,'已驳回的申请不可修改，请申请人用原用户名和密码重新提交。','INVALID_STATUS_TRANSITION');
    const requestedStatus=m==='DELETE'?'disabled':b.status||(typeof b.disabled==='boolean'?(b.disabled?'disabled':'enabled'):a.status);
@@ -253,7 +395,7 @@ function createAuth({db,business,log,preferences}){
     if(b.displayName!==undefined){const n=text(b.displayName,80);if(!n)err(400,'请填写姓名。','INVALID_NAME');account={...old,display_name:n}}
    }else if(b.displayName!==undefined){const n=text(b.displayName,80);if(!n)err(400,'请填写姓名。','INVALID_NAME');account={...old,display_name:n}}
    if(Object.hasOwn(b,'password'))hashed=await material(password(b.password,b.confirmPassword,b.username?username(b.username):row.username));
-   if(Object.hasOwn(b,'username')){newUsername=username(b.username);if(q('SELECT 1 FROM account_credentials WHERE username=? AND user_id<>?').get(newUsername,id))err(409,'用户名已存在。','USERNAME_EXISTS')}
+   if(Object.hasOwn(b,'username')){newUsername=username(b.username);checkAlias(newUsername,id);if(q('SELECT 1 FROM account_credentials WHERE username=? AND user_id<>?').get(newUsername,id))err(409,'用户名已存在。','USERNAME_EXISTS')}
    transaction(()=>{
     const actor=session(req);requireManage(actor,old);requireManage(actor,account);
     if(account!==old)business.upsertUser(account);

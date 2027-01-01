@@ -2655,7 +2655,7 @@ dialog[open]::backdrop{animation:v47-backdrop 200ms ease-out}
 
         <div class="topbar-right">
           <button id="cl-theme-toggle" class="icon-glass-btn" type="button" aria-label="切换深色模式" aria-pressed="false" title="切换深色模式" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20.4 15.3A9 9 0 0 1 8.7 3.6 9 9 0 1 0 20.4 15.3Z"/></svg><span>深色模式</span></button>
-          <span id="cl-current-user" class="pill pill-blue"></span><button class="btn btn-ghost btn-sm" onclick="window.ClassLensAuth.changePassword()">修改密码</button><button class="btn btn-ghost btn-sm" onclick="window.ClassLensAuth.logout()">退出登录</button>
+          <span id="cl-current-user" class="pill pill-blue"></span><button class="btn btn-ghost btn-sm cl-online-only" onclick="window.ClassLensAuth.contactSettings()">找回方式</button><button class="btn btn-ghost btn-sm cl-online-only" onclick="window.ClassLensAuth.changePassword()">修改密码</button><button class="btn btn-ghost btn-sm" onclick="window.ClassLensAuth.logout()">退出登录</button>
           <select id="global-class-select" class="select" title="切换当前授权班级上下文" onchange="window.app.setActiveClass(this.value)"></select>
           <select id="global-exam-select" class="select" title="切换当前分析考试" onchange="window.app.setActiveExam(this.value)"></select>
 
@@ -5624,7 +5624,7 @@ function v51ApplyRoleMenus(){
  if(view==='rbac'){const name=v51Manager()?'账号与权限':'我的权限与日志';btn.title=name;btn.querySelector('.nav-label').textContent=name}
  if(view==='score-approvals'){const name=v51ClassManager()?'成绩修改审批':v51Manager()?'成绩修改记录':'我的改分申请';btn.title=name;btn.querySelector('.nav-label').textContent=name}
  });
- const label=document.getElementById('cl-current-user');if(label&&state.bootstrap?.currentUser)label.textContent=state.bootstrap.currentUser.display_name+' · '+v51RoleTitle();
+ const label=document.getElementById('cl-current-user');if(label&&state.bootstrap?.currentUser)label.textContent=document.body.classList.contains('cl-offline')?'个人离线工作区':state.bootstrap.currentUser.display_name+' · '+v51RoleTitle();
 }
 async function refreshBootstrap() {
   const requested=[state.currentUserId,state.activeRole].join('|');const result=await api('/api/bootstrap');if(requested!==[state.currentUserId,state.activeRole].join('|'))return;state.bootstrap=result;

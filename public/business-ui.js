@@ -59,7 +59,7 @@ let setupToken=typeof window.__classlensSetupToken==='string'?window.__classlens
 const authStyle=el('link');authStyle.rel='stylesheet';authStyle.href='/auth-ui.css';document.head.append(authStyle);
 const ROLE_LABELS={school_admin:'校方管理员',grade_lead:'年级组长',homeroom_teacher:'班级管理员',subject_teacher:'学科教师',teacher:'学科教师（原有账号）'};
 const STATUS_LABELS={pending:'待审核',enabled:'已启用',rejected:'已驳回',disabled:'已停用'};
-const MANAGER_ROLES={school_admin:['grade_lead'],grade_lead:['homeroom_teacher','subject_teacher'],homeroom_teacher:['subject_teacher']};
+const MANAGER_ROLES={school_admin:['grade_lead','homeroom_teacher','subject_teacher'],grade_lead:['homeroom_teacher','subject_teacher'],homeroom_teacher:['subject_teacher']};
 const arrays=x=>Array.isArray(x)?x:[];
 const accountStatus=x=>x.status||(x.disabled?'disabled':'enabled');
 const roleText=r=>ROLE_LABELS[r]||r||'—';
@@ -142,9 +142,9 @@ function passwordPair(form,{name='password',label='密码',confirmName='confirmP
  field.addEventListener('input',update);repeat.addEventListener('input',update);form.elements?.username?.addEventListener('input',update);update();
  return {field,repeat,validate(){update();if(Array.from(field.value).length<3||field.value.length>256)return '请设置 3–256 个字符的密码（建议至少 12 个字符）。';if(!field.value.trim()||weakPassword(field.value,form.elements.username?.value||''))return '该密码过于常见或容易猜测，请更换长口令。';if(field.value!==repeat.value)return '两次输入的密码不一致。';return '';}}
 }
-function usernameInput(form,placeholder='3–48 位字母、数字或 _ . -',label='账号'){
- const x=input(form,label,'username',{placeholder});x.minLength=3;x.maxLength=48;x.autocomplete='username';
- const valid=()=>x.setCustomValidity(x.value&&!/^[\p{L}\p{N}_.-]{3,48}$/u.test(x.value.trim().normalize('NFKC'))?'请输入 3–48 位字母、数字、点、下划线或连字符。':'');x.addEventListener('input',valid);return x
+function usernameInput(form,placeholder='2–48 位字母、数字或 _ . -',label='账号'){
+ const x=input(form,label,'username',{placeholder});x.minLength=2;x.maxLength=48;x.autocomplete='username';
+ const valid=()=>x.setCustomValidity(x.value&&!/^[\p{L}\p{N}_.-]{2,48}$/u.test(x.value.trim().normalize('NFKC'))?'请输入 2–48 位字母、数字、点、下划线或连字符。':'');x.addEventListener('input',valid);return x
 }
 function scopedOptions(data,actor){
  const rawGrades=arrays(data.grades),classes=arrays(data.classes),subjects=arrays(data.subjects),unassignedClasses=arrays(data.unassignedClasses);
@@ -243,6 +243,75 @@ function authShell(host){
  panel.append(theme);syncTheme();wireAuthSheen(panel);return panel
 }
 
+function contactInput(form,optional=false){
+ const field=input(form,optional?'手机号或邮箱（选填）':'手机号或邮箱','contact',{placeholder:'大陆手机号或邮箱地址',required:!optional});
+ field.maxLength=254;field.autocomplete='off';field.autocapitalize='none';
+ return field;
+}
+function sendCode(form,address,msg,current){
+ const action=button('获取验证码',async()=>{
+  if(!address.reportValidity()||(current&&!current.reportValidity()))return;
+  action.disabled=true;msg.textContent='正在请求验证码…';
+  try{
+   const result=await raw('/api/auth/code',{method:'POST',body:{contact:address.value.trim(),purpose:current?'bind':'reset',currentPassword:current?.value}});
+   msg.textContent=result.message;
+   setTimeout(()=>{action.disabled=false},60000);
+  }catch(err){msg.textContent=err.message;action.disabled=false}
+ },'btn btn-ghost cl-code-send');
+ const code=input(form,'验证码','code',{placeholder:'6 位数字'});
+ code.inputMode='numeric';code.autocomplete='one-time-code';code.maxLength=6;code.pattern='[0-9]{6}';
+ form.append(action);
+ return action;
+}
+function passwordRecovery(form,host,render){
+ const address=contactInput(form),msg=el('div');msg.setAttribute('role','alert');
+ sendCode(form,address,msg);
+ const pair=passwordPair(form,{name:'newPassword',label:'新密码'});
+ const submit=el('button','重置密码','btn btn-primary');submit.type='submit';
+ form.append(msg,submit);
+ host.append(button('返回登录',()=>render('login'),'btn btn-ghost cl-back-login'));
+ form.onsubmit=async e=>{
+  e.preventDefault();const invalid=pair.validate();if(invalid){msg.textContent=invalid;return}
+  submit.disabled=true;
+  try{
+   await raw('/api/auth/reset',{method:'POST',body:Object.fromEntries(new FormData(form))});
+   form.replaceChildren(el('p','密码已重置，请用新密码登录。','cl-auth-success'));
+  }catch(err){msg.textContent=err.message;submit.disabled=false}
+ };
+ address.focus();
+}
+async function contactSettings(){
+ if(document.getElementById('cl-contact-dialog'))return;
+ let data;
+ try{data=await raw('/api/auth/contact')}catch(err){alert(err.message);return}
+ const d=el('dialog',undefined,'cl-rbac cl-contact-dialog');d.id='cl-contact-dialog';d.setAttribute('aria-label','找回方式');
+ const form=el('form'),msg=el('p','','section-sub');msg.setAttribute('role','status');
+ d.append(el('h2','找回方式','section-title'),el('p',data.verified?'此联系方式已验证，可用于找回密码。':'联系方式验证后才能找回密码。未验证时仍可用已登记的手机号或邮箱和密码登录。','section-sub'),form);
+ const contact=contactInput(form);contact.value=data.address;
+ if(!data.configured){contact.readOnly=true;msg.textContent='尚未配置短信或邮件发送服务。如忘记密码，请联系上级管理员。'}
+ else{
+  const current=pwInput(form,'当前密码','currentPassword');
+  sendCode(form,contact,msg,current);
+  const submit=el('button','验证并保存','btn btn-primary');submit.type='submit';form.append(submit);
+  form.onsubmit=async e=>{
+   e.preventDefault();submit.disabled=true;
+   try{
+    await raw('/api/auth/contact',{method:'POST',body:Object.fromEntries(new FormData(form))});
+    alert('已验证。请重新登录以应用新的找回方式。');
+    await raw('/api/auth/logout',{method:'POST'});location.reload()
+   }catch(err){msg.textContent=err.message;submit.disabled=false}
+  };
+ }
+ form.append(msg,button('关闭',()=>d.close(),'btn btn-ghost'));
+ d.onclose=()=>d.remove();document.body.append(d);d.showModal();
+}
+function markWorkspace(user){
+ document.body.classList.toggle('cl-offline',!!user.offline);
+ if(user.offline){
+  const exit=document.querySelector('button[onclick*="ClassLensAuth.logout"]');
+  if(exit)exit.textContent='退出离线模式';
+ }
+}
 const authenticate=(status)=>new Promise(resolve=>{
  const host=authHost();host.hidden=false;const setup=!!status.needsSetup;
  let renderSeq=0;const panel=authShell(host),heading=el('header',undefined,'cl-auth-heading'),tabs=setup?null:el('div',undefined,'cl-auth-switch'),modeHost=el('div',undefined,'cl-auth-mode');
@@ -251,12 +320,15 @@ const authenticate=(status)=>new Promise(resolve=>{
  panel.append(modeHost);
  const render=async(mode='login',savedUsername='',keyboard=false)=>{
   const seq=++renderSeq;
-  heading.replaceChildren(el('div',setup?'校方初始化':'教师与班主任工作台','cl-auth-kicker'),el('h1',setup?'建立学校管理员账号':mode==='register'?'申请教学账号':'欢迎回来'),el('p',setup?'仅首次使用，由获授权的校方管理人员初始化；此后所有教学账号按层级开通。':mode==='register'?'请选择申请身份并填写真实授权范围。通过审核前无法进入业务系统。':'使用已开通的教学账号登录。','section-sub'));
+  heading.replaceChildren(el('div',setup?'校方初始化':'教师与班主任工作台','cl-auth-kicker'),el('h1',setup?'建立学校管理员账号':mode==='register'?'申请年级组长账号':mode==='recover'?'找回密码':'欢迎回来'),el('p',setup?'仅首次使用，由获授权的校方管理人员初始化；此后所有教学账号按层级开通。':mode==='register'?'选择负责的年级，提交后由校方管理员审核。':mode==='recover'?'请使用已验证的手机号或邮箱接收验证码。':'使用手机号、邮箱或昵称登录。','section-sub'));
   if(tabs){for(const [m,b] of tabItems)b.setAttribute('aria-pressed',String(mode===m));liquidMove(tabs,mode==='register'?1:0,{instant:keyboard,initial:seq===1})}
   modeHost.dataset.keyboard=String(keyboard);modeHost.replaceChildren();
   if(seq>1&&!keyboard&&!matchMedia('(prefers-reduced-motion: reduce)').matches){modeHost.getAnimations().forEach(a=>a.cancel());modeHost.animate([{opacity:.62,transform:'translateY(3px)'},{opacity:1,transform:'translateY(0)'}],{duration:210,easing:'cubic-bezier(.2,.8,.2,1)'})}
   const form=el('form');form.id='cl-auth-form';form.dataset.authMode=setup?'setup':mode;if(setup||mode==='register')form.className='cl-auth-form-grid';modeHost.append(form);
-  const username=usernameInput(form);username.value=savedUsername;
+  if(mode==='recover'){passwordRecovery(form,modeHost,render);return}
+  const username=setup||mode==='register'?usernameInput(form,'2–48 位字母、数字、汉字或 _ . -','登录昵称'):input(form,'手机号 / 邮箱 / 昵称','username',{placeholder:'请输入手机号、邮箱或登录昵称'});
+  username.value=savedUsername;username.autocomplete='username';username.autocapitalize='none';
+  if(setup||mode==='register')contactInput(form,setup);
   if(mode==='register'&&!setup)input(form,'真实姓名','displayName',{placeholder:'请输入姓名'});
   let pass,pair;
   if(setup||mode==='register'){pair=passwordPair(form);pass=pair.field}
@@ -268,7 +340,7 @@ const authenticate=(status)=>new Promise(resolve=>{
    input(form,'年级名称','gradeName',{placeholder:'例如：初一年级'});
    input(form,'负责的班级','classNames',{placeholder:'多个班级用逗号或换行分隔',textarea:true});
   }else if(mode==='register'){
-   role=rolePicker(form,'申请身份','role_code',Object.keys(ROLE_LABELS).filter(r=>['grade_lead','homeroom_teacher','subject_teacher'].includes(r)).map(r=>[r,ROLE_LABELS[r]]));
+   role='grade_lead';const fixedRole=el('input');fixedRole.type='hidden';fixedRole.name='role_code';fixedRole.value=role;form.append(fixedRole);
    const pending=el('p','正在读取学校已设定的年级、班级和学科…','section-sub');form.append(pending);
    let data;
    try{data=await raw('/api/auth/registration-options')}catch(err){if(seq===renderSeq){pending.textContent=err.message||'暂时无法读取申请选项，请稍后再试。';modeHost.append(button('重新读取',()=>render('register'),'btn btn-ghost'))}return}
@@ -283,7 +355,19 @@ const authenticate=(status)=>new Promise(resolve=>{
   }
   const msg=el('div');msg.setAttribute('role','alert');form.append(msg);
   const submitLabel=setup?'建立管理员账号':mode==='register'?'提交注册申请':'登录',submit=el('button',submitLabel,'btn btn-primary');submit.type='submit';submit.disabled=!registrationReady;form.append(submit);
-  modeHost.append(el('p',setup?'初始化不会预置教学账号、真实学生或考试数据。':mode==='register'?'年级组长由校方授权；班级管理员由年级组长审核；学科教师由对应班级管理员开通或审核。':'尚未获授权？请提交注册申请或联系您的上级管理员。','cl-auth-policy'));
+  if(mode!=='register'){
+   const actions=el('div',undefined,'cl-auth-tools');
+   if(!setup)actions.append(button('忘记密码',()=>render('recover'),'cl-auth-text'));
+   const local=button('离线使用',async()=>{
+    local.disabled=true;submit.disabled=true;
+    try{
+     await raw('/api/auth/offline',{method:'POST',body:{}});
+     announceSessionChange();location.reload();
+    }catch(e){msg.textContent=e.message;local.disabled=false;submit.disabled=false}
+   },'cl-auth-text');
+   actions.append(local);modeHost.append(actions);
+  }
+  modeHost.append(el('p',mode==='register'?'仅开放年级组长申请。其他教学账号请联系管理员开通。':'离线使用无需账号。数据单独保存在这台电脑，同一 Windows 用户可直接打开。','cl-auth-policy'));
   form.addEventListener('submit',async e=>{
    e.preventDefault();msg.textContent='';const error=pair?.validate();if(error){msg.textContent=error;return}
    let payload=Object.fromEntries(new FormData(form));
@@ -311,11 +395,11 @@ const authenticate=(status)=>new Promise(resolve=>{
  render(setup?'setup':'login');
 });
 async function start(){
- const status=await raw('/api/auth/status');if(status.authenticated&&status.user){authenticatedActor=String(status.user.user_id);document.body.classList.add('cl-authenticated');startSessionMonitor(status.user);return status.user}
+ const status=await raw('/api/auth/status');if(status.authenticated&&status.user){markWorkspace(status.user);authenticatedActor=String(status.user.user_id);document.body.classList.add('cl-authenticated');startSessionMonitor(status.user);return status.user}
  return authenticate(status);
 }
 async function logout(){
- if(!confirm('退出当前账号？'))return;
+ if(!confirm(document.body.classList.contains('cl-offline')?'退出离线模式？本机记录会保留。':'退出当前账号？'))return;
  try{await raw('/api/auth/logout',{method:'POST'});preferenceState.reset();authenticatedActor=null;sessionCheckNow=null;announceSessionChange();location.reload()}catch(e){alert(e.message)}
 }
 function fail(message){
@@ -340,6 +424,7 @@ function operationDialog(title,build,action){
 }
 async function adminAccounts(host,roles={}){
  if(!host)return;host.replaceChildren();
+ if(document.body.classList.contains('cl-offline')){host.append(el('p','个人离线工作区无需登录。要管理学校账号，请先退出离线模式。','section-sub'));return}
  const board=el('div',undefined,'cl-rbac');host.append(board);
  const loading=el('p','正在读取当前账号的授权范围…','section-sub');board.append(loading);
  let self,options,accounts,audit;
@@ -369,7 +454,7 @@ async function adminAccounts(host,roles={}){
  if(openRoles.length){
   const create=el('div',undefined,'cl-management-block');create.append(el('h3','开通下级账号','section-title'),el('p','仅可开通本岗位授权范围内的下级，不能自行提升权限。开通后可使用初始密码登录。','section-sub'));board.append(create);
   const form=el('form');form.className='grid grid-2';create.append(form);
-  usernameInput(form,'3–48 位字母、数字或 _ . -','登录账号');input(form,'姓名','displayName');
+  usernameInput(form,'2–48 位字母、数字、汉字或 _ . -','登录昵称');input(form,'姓名','displayName');contactInput(form);
   if(!options.grades.length)create.append(el('p','请先完成年级与班级归属配置，再开通下级账号。','cl-grade-setup-notice'));
   const role=rolePicker(form,'角色','role_code',openRoles.map(x=>[x,roleText(x)]));
   const pair=passwordPair(form,{label:'初始密码'}),scope=scopePicker(form,role,options);
@@ -430,7 +515,7 @@ function changePassword(){
  form.onsubmit=async e=>{e.preventDefault();const err=pair.validate();if(err){msg.textContent=err;return}if(pair.field.value===current.value){msg.textContent='新密码不能与当前密码相同。';return}submit.disabled=true;cancel.disabled=true;msg.textContent='正在保存…';try{await raw('/api/auth/password',{method:'POST',body:{currentPassword:current.value,newPassword:pair.field.value,confirmPassword:pair.repeat.value}});current.value=pair.field.value=pair.repeat.value='';d.close();d.remove();alert('密码已修改，其他设备需重新登录。')}catch(err){msg.textContent=err.message;submit.disabled=false;cancel.disabled=false}};
  document.body.append(d);d.showModal();current.focus();
 }
-window.ClassLensAuth={start,logout,fail,adminAccounts,classes,roster,changePassword,actorId:()=>authenticatedActor,verifyCurrent,handleApiFailure:(status,code)=>{if(status===401||code==='EXPECTED_ACCOUNT_MISMATCH')invalidateSession()}};
+window.ClassLensAuth={start,logout,fail,contactSettings,adminAccounts,classes,roster,changePassword,actorId:()=>authenticatedActor,verifyCurrent,handleApiFailure:(status,code)=>{if(status===401||code==='EXPECTED_ACCOUNT_MISMATCH')invalidateSession()}};
 
 })();
 

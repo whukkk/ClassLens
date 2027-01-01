@@ -116,7 +116,23 @@ function staticFile(req,res,url){
     if(req.method==='HEAD')return res.end();const reader=fs.createReadStream(file);reader.on('error',()=>res.destroy());reader.pipe(res);
   }catch{return fail(res,404,'找不到页面。','NOT_FOUND');}
 }
+// An offline session is issued only by its own database. Never upgrade it to a school session.
+let personal=null;
+function personalWorkspace(){
+  if(personal)return personal;
+  const dir=path.join(dataDir,'personal-offline');
+  if(fs.existsSync(dir)&&fs.lstatSync(dir).isSymbolicLink())throw Error('Invalid workspace');
+  const store=openDatabase(dir);
+  try{
+    const localBusiness=createBusiness(store.db);
+    const prefs=createPreferences({db:store.db,secretKey:store.key});
+    const localAuth=createAuth({db:store.db,business:localBusiness,log:()=>{},preferences:prefs,personal:true});
+    personal={auth:localAuth,business:localBusiness,close(){store.db.close();store.releaseLock()}};
+    return personal;
+  }catch(e){store.db.close();store.releaseLock();throw e}
+}
 let address=null;
+const school={auth,business};
 const server=http.createServer(async(req,res)=>{
   headers(res);
   let user=null,url=null,parsingBody=false;
@@ -130,11 +146,19 @@ const server=http.createServer(async(req,res)=>{
     if(origin&&origin!=='http://'+hostname)return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&['cross-site','same-site'].includes(fetchSite))return fail(res,403,'请求来源不受信任。','ORIGIN_REJECTED');
     if(url.pathname.startsWith('/api/')&&/%(?:2f|5c|00)/i.test(url.pathname))return fail(res,400,'无效接口地址。','BAD_URL');
-    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.5'});
+    if(req.method==='GET'&&url.pathname==='/api/health')return json(res,200,{ok:true,service:'ClassLens',version:'0.0.6'});
     if(!url.pathname.startsWith('/api/')){if(req.method!=='GET'&&req.method!=='HEAD')return fail(res,405,'不支持此请求方式。','METHOD_NOT_ALLOWED');return staticFile(req,res,url);}
+    const workspace=personal?.auth.session(req)?personal:school;
+    const {auth,business}=workspace;
     user=auth.session(req);verifyExpectedActor(req,user);
     const mutation=req.method!=='GET'&&req.method!=='HEAD';if(mutation&&origin!=='http://'+hostname){res.setHeader('Connection','close');req.resume();return fail(res,403,'状态变更须来自当前工作台。','ORIGIN_REQUIRED');}
-    const publicAuth=['/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/register','/api/auth/registration-options'].includes(url.pathname);
+    if(url.pathname==='/api/auth/offline'&&req.method==='POST'){
+      if(user)return fail(res,409,'请先退出当前工作区。','LOGOUT_FIRST');
+      await body(req,url.pathname);
+      return json(res,200,await serialize(()=>personalWorkspace().auth.handle(req,res,null,url,{})));
+    }
+    if(workspace!==school&&url.pathname.startsWith('/api/ai/'))return fail(res,403,'离线模式不连接模型服务。','OFFLINE_ONLY');
+    const publicAuth=['/api/auth/code','/api/auth/reset','/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/register','/api/auth/registration-options'].includes(url.pathname);
     if(!user&&!publicAuth){res.setHeader('Connection','close');req.resume();return fail(res,401,'请登录后继续。','AUTH_REQUIRED');}
     parsingBody=mutation;const parsed=mutation?await body(req,url.pathname):{};parsingBody=false;
     if(nativeOwned&&req.method==='POST'&&url.pathname==='/api/auth/setup'){
@@ -176,6 +200,7 @@ server.listen(port,'127.0.0.1',()=>{
   }
   log('SERVICE_STARTED',{status:200});console.log('ClassLens 服务已启动：'+url);
 });
+process.on('exit',()=>{try{personal?.close()}catch{}});
 let stopping=false;
 function shutdown(){if(stopping)return;stopping=true;log('SERVICE_STOPPED');const timer=setTimeout(()=>{server.closeAllConnections?.();try{db.close();aiDb.close();eventsDb.close();}catch{}releaseLock();process.exit(0);},4500);timer.unref();server.close(()=>{clearTimeout(timer);try{db.close();aiDb.close();eventsDb.close();}catch{}releaseLock();process.exit(0);});}
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);

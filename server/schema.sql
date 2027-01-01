@@ -67,3 +67,8 @@ CREATE TABLE IF NOT EXISTS account_preferences (
  updated_at INTEGER NOT NULL,
  PRIMARY KEY(user_id,key)
 );
+CREATE TABLE IF NOT EXISTS account_contacts (
+  user_id TEXT PRIMARY KEY REFERENCES account_credentials(user_id) ON DELETE CASCADE,
+  address TEXT NOT NULL UNIQUE,
+  verified INTEGER NOT NULL DEFAULT 0 CHECK(verified IN (0,1))
+);

@@ -1,7 +1,7 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$ZipPath,[string]$EvidenceDir)
 $ErrorActionPreference='Stop'
-if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.5-Windows-x64.zip'}
+if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.6-Windows-x64.zip'}
 if(!$EvidenceDir){$EvidenceDir=Join-Path $PSScriptRoot 'evidence'}
 $zipHash=(Get-FileHash -LiteralPath $ZipPath).Hash
 $extract=Join-Path $env:TEMP ('ClassLensInstallSource-'+[guid]::NewGuid().ToString('N'))
@@ -71,14 +71,7 @@ try{
  if(($style -band 0x00C00000) -ne 0x00C00000 -or ($style -band 0x000F0000) -ne 0x000F0000){throw 'Original standard Windows frame/caption/buttons not present'}
  $region=[ClassLensInstallQaWnd]::WindowRegionType($h)
  if($region -ne 0){throw 'Unexpected application-defined outer window clipping'}
- [ClassLensInstallQaWnd]::ShowWindowAsync($h,3)|Out-Null
- Start-Sleep -Milliseconds 500
- if(![ClassLensInstallQaWnd]::IsZoomed($h)){throw 'Standard frame maximize failed'}
- [ClassLensInstallQaWnd]::ShowWindowAsync($h,9)|Out-Null
- Start-Sleep -Milliseconds 500
- if([ClassLensInstallQaWnd]::IsZoomed($h)){throw 'Standard frame restore failed'}
- if([ClassLensInstallQaWnd]::WindowRegionType($h) -ne 0){throw 'Restore introduced custom clipping'}
-
+ # Let WebView2 finish capturing the first frame before resizing its surface.
  $health=(Invoke-WebRequest -UseBasicParsing ($ready.origin+'api/health') -TimeoutSec 5).Content|ConvertFrom-Json
  if(!$health.ok){throw 'Installed backend health check failed'}
  $auth=(Invoke-WebRequest -UseBasicParsing ($ready.origin+'api/auth/status') -TimeoutSec 5).Content|ConvertFrom-Json
@@ -99,8 +92,19 @@ try{
   if($colors.Count -lt 16){throw 'Native preview appears blank'}
   $colorCount=$colors.Count
  }finally{$img.Dispose()}
+ [ClassLensInstallQaWnd]::ShowWindowAsync($h,3)|Out-Null
+ Start-Sleep -Milliseconds 500
+ if(![ClassLensInstallQaWnd]::IsZoomed($h)){throw 'Standard frame maximize failed'}
+ [ClassLensInstallQaWnd]::ShowWindowAsync($h,9)|Out-Null
+ Start-Sleep -Milliseconds 500
+ if([ClassLensInstallQaWnd]::IsZoomed($h)){throw 'Standard frame restore failed'}
+ if([ClassLensInstallQaWnd]::WindowRegionType($h) -ne 0){throw 'Restore introduced custom clipping'}
+
  [ClassLensInstallQaWnd]::ShowWindowAsync($h,6)|Out-Null
  $min=Wait-State 'minimized-to-tray' 10
+ # HWND visibility can lag the managed Resize event during the Windows animation.
+ $deadline=(Get-Date).AddSeconds(2)
+ while([ClassLensInstallQaWnd]::IsWindowVisible($h) -and (Get-Date) -lt $deadline){Start-Sleep -Milliseconds 50}
  if($min.mainVisible -or !$min.trayVisible -or [ClassLensInstallQaWnd]::IsWindowVisible($h)){throw 'Minimize-to-tray failed'}
  $shell.ShellExecute($desktopLink,'',$target,'open',1)
  $restored=Wait-State 'restored' 10

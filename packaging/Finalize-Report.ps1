@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $dist=Join-Path $PSScriptRoot 'dist'
 $portable=Join-Path $dist 'portable'
-$zip=Join-Path $dist 'ClassLens-v0.0.5-Windows-x64.zip'
+$zip=Join-Path $dist 'ClassLens-v0.0.6-Windows-x64.zip'
 $reports=@('客户使用手册.md','部署与维护说明.md','模型接入与配置说明.md','验收报告.md','功能真实性审计.md','权限体系与升级指南.md','权限升级验收报告.md')
 $testedManifest=Join-Path $PSScriptRoot 'evidence\native-tested-package-manifest.txt'
 if(!(Test-Path -LiteralPath $testedManifest)){throw 'Native-tested manifest missing. Run Build-Windows/Test-Windows first.'}
