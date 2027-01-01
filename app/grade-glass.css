@@ -1,0 +1,298 @@
+/* ClassLens · Grade & analysis material.
+ * Data is the stable reading layer; only the decision sheet uses glass.
+ * Scopes follow rendered navigation, never grant or hide backend permissions.
+ */
+:root{
+  --grade-paper:var(--surface,#fff);
+  --grade-header:var(--surface-2,#f4f7fb);
+  --grade-line:rgba(22,56,98,.085);
+  --grade-hover:rgba(30,98,200,.055);
+  --grade-focus:var(--blue,#2165b6);
+  --grade-value-bg:#eef4fb;
+  --grade-pending-bg:#fff0d2;--grade-pending-ink:#784400;
+  --grade-ok-bg:#dcefe5;--grade-ok-ink:#145d43;
+  --grade-reject-bg:#f8e0e1;--grade-reject-ink:#8b2931;
+  --grade-neutral-bg:#edf0f4;--grade-neutral-ink:#455569;
+  --grade-motion:cubic-bezier(.18,.78,.25,1);
+}
+:root[data-v45-dark=true]{
+  --grade-line:rgba(232,241,255,.11);
+  --grade-hover:rgba(135,183,245,.11);
+  --grade-value-bg:#283b50;
+  --grade-pending-bg:#48361d;--grade-pending-ink:#f7d08d;
+  --grade-ok-bg:#22483d;--grade-ok-ink:#b2eed1;
+  --grade-reject-bg:#4c303a;--grade-reject-ink:#ffb8bf;
+  --grade-neutral-bg:#354153;--grade-neutral-ink:#d7dfe9;
+}
+@supports(color:color-mix(in srgb,white,black)){
+ :root{--grade-paper:color-mix(in srgb,var(--surface) 98%,var(--page));--grade-header:color-mix(in srgb,var(--surface) 85%,var(--page-deep));--grade-value-bg:color-mix(in srgb,var(--surface) 86%,var(--page-deep))}
+}
+
+/* Data tables: single calm material, subtle separators, tabular figures. */
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .table-wrap,
+.v45-wizard .v45-grade-table{
+ border-radius:var(--radius-lg,22px);
+ border:1px solid var(--grade-line);
+ background:var(--grade-paper);
+ box-shadow:0 1px 2px rgba(20,45,68,.025);
+ overflow:auto;overscroll-behavior:contain;
+ scrollbar-gutter:stable;
+}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table,
+.v45-wizard .v45-grade-table .data-table{
+ border-collapse:separate;border-spacing:0;
+ color:var(--ink-1);
+ background:var(--grade-paper);font-size:13px;
+ font-variant-numeric:tabular-nums lining-nums;
+}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table th,
+.v45-wizard .v45-grade-table .data-table th{
+ background:var(--grade-header);color:var(--ink-2);
+ border:0;border-bottom:1px solid var(--grade-line);
+ padding:11px 13px;font-weight:680;line-height:1.35;
+}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table td,
+.v45-wizard .v45-grade-table .data-table td{
+ background:var(--grade-paper);color:var(--ink-1);
+ border:0;border-bottom:1px solid var(--grade-line);padding:8px 13px;
+ line-height:1.42;vertical-align:middle;
+}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table tr:last-child td,
+.v45-wizard .v45-grade-table .data-table tr:last-child td{border-bottom:0}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table .num,
+.v45-wizard .v45-grade-table .data-table :is(.num,input){font-variant-numeric:tabular-nums lining-nums}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table :is(button,input,select,a):focus-visible,
+.v45-wizard .v45-grade-table :is(button,input,select):focus-visible{
+ outline:2px solid var(--grade-focus);outline-offset:2px;
+ box-shadow:0 0 0 3px var(--blue-soft);
+}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table tbody tr,
+.v45-wizard .v45-grade-table .data-table tbody tr{transition:none}
+body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table tbody tr:focus-within>td,
+.v45-wizard .v45-grade-table tbody tr:focus-within>td{
+ background-color:var(--grade-hover);
+ background-image:linear-gradient(var(--grade-paper),var(--grade-paper));
+ background-blend-mode:normal;
+ box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--grade-focus) 16%,transparent);
+}
+@supports(color:color-mix(in srgb,white,black)){
+ body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table tbody tr:focus-within>td,
+ .v45-wizard .v45-grade-table tbody tr:focus-within>td{background:color-mix(in srgb,var(--grade-focus) 8%,var(--grade-paper))}
+}
+@media(hover:hover) and (pointer:fine){
+ body:has(#nav-list .nav-btn.active:is([data-view="scores"],[data-view="score-approvals"],[data-view="class-analysis"])) #page-root .data-table tbody tr:hover>td,
+ .v45-wizard .v45-grade-table tbody tr:hover>td{background:color-mix(in srgb,var(--grade-focus) 5%,var(--grade-paper))}
+}
+
+/* Authoritative score grid and grade wizard: bounded vertical viewport,
+ * sticky header and first identifier only, allowing other columns room to scroll. */
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .table-wrap:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])){
+ max-height:clamp(280px,58dvh,620px);
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])),
+.v45-wizard .v45-grade-table .data-table{min-width:650px;min-height:0}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])) thead th,
+.v45-wizard .v45-grade-table thead th{
+ position:sticky;top:0;z-index:3;
+ box-shadow:0 1px 0 var(--grade-line);
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])) :is(th,td):first-child,
+.v45-wizard .v45-grade-table :is(th,td):first-child{
+ position:sticky;left:0;z-index:2;white-space:nowrap;min-width:86px;
+ box-shadow:1px 0 0 var(--grade-line);
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])) th:first-child,
+.v45-wizard .v45-grade-table th:first-child{z-index:4}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table:has(:is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"])) td:nth-child(2){
+ min-width:92px;
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table :is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"]){
+ background:var(--grade-paper);
+ color:var(--ink-1);font-weight:700;font-size:13px;line-height:1.15;min-height:31px;
+ border:1px solid transparent;border-radius:var(--radius-sm,12px);padding:5px 9px;
+ font-variant-numeric:tabular-nums lining-nums;box-shadow:none;
+ transition:background-color 120ms ease,border-color 120ms ease,transform 100ms var(--grade-motion);
+}
+@media(hover:hover) and (pointer:fine){
+ body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table :is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"]):hover{
+  background:var(--grade-value-bg);border-color:var(--grade-line);color:var(--grade-focus);transform:none
+ }
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) #page-root .data-table :is(button[onclick*="editCellScore"],button[onclick*="v45OpenWizard"]):active{transform:scale(.97)}
+.v45-wizard .v45-grade-table td input{border-radius:var(--radius-sm,12px);background:var(--grade-paper);min-height:32px;box-shadow:none}
+.v45-wizard .v45-grade-table td input:focus{outline:2px solid var(--grade-focus);outline-offset:1px}
+.v45-wizard .v45-grade-table td input[aria-invalid="true"]{outline:2px solid var(--danger);outline-offset:1px}
+.v45-wizard .v45-grade-table{max-height:clamp(220px,48dvh,500px)}
+
+/* Approvals: calm reading blocks with unmistakable status + text and compact
+ * old→new value row. No color is the sole signal. */
+#page-root .v41-correction-list{gap:7px;margin-block:15px 4px}
+#page-root .v41-correction-list .v41-ticket{
+ background:var(--grade-paper);border:1px solid var(--grade-line);
+ border-radius:var(--radius-lg,22px);box-shadow:0 2px 7px rgba(18,37,61,.025);
+ padding:15px 17px;gap:9px;min-width:0;
+}
+#page-root .v41-correction-list .v41-ticket-head{align-items:flex-start;gap:10px}
+#page-root .v41-correction-list .v41-ticket-head strong{font-size:15px;font-weight:750;line-height:1.35;letter-spacing:-.015em;color:var(--ink-1);overflow-wrap:anywhere}
+#page-root .v41-correction-list .v41-ticket-meta{color:var(--ink-2);font-size:12px;overflow-wrap:anywhere;line-height:1.55;margin:0}
+#page-root .v41-correction-list .v41-ticket-values{
+ display:grid;grid-template-columns:auto minmax(46px,auto) auto minmax(46px,auto);justify-content:start;
+ align-items:center;gap:8px 12px;align-self:start;font-size:12px;
+ padding:8px 13px;border-radius:var(--radius-md,16px);background:var(--grade-value-bg);
+ font-variant-numeric:tabular-nums lining-nums;max-width:100%;width:fit-content;
+}
+#page-root .v41-correction-list .v41-ticket-values strong{font-size:22px;line-height:1.05;letter-spacing:-.035em;color:var(--ink-1)}
+#page-root .v41-correction-list .v41-ticket-values strong:last-child{color:var(--grade-focus)}
+#page-root .v41-correction-list .v41-ticket .section-sub{color:var(--ink-2);margin:0;line-height:1.55;overflow-wrap:anywhere}
+#page-root .v41-correction-list .v41-ticket-actions{gap:5px 8px;justify-content:flex-start;padding-top:3px}
+#page-root .v41-correction-list .v41-status{
+ display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;
+ padding:5px 11px;font-weight:720;font-size:12px;line-height:1.35;
+ border-radius:var(--radius-pill,9999px);border:1px solid transparent;
+ background:var(--grade-neutral-bg);color:var(--grade-neutral-ink);
+}
+#page-root .v41-correction-list .v41-status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+#page-root .v41-correction-list .v41-status[data-state=PENDING]{background:var(--grade-pending-bg);color:var(--grade-pending-ink)}
+#page-root .v41-correction-list .v41-status[data-state=APPROVED]{background:var(--grade-ok-bg);color:var(--grade-ok-ink)}
+#page-root .v41-correction-list .v41-status[data-state=REJECTED]{background:var(--grade-reject-bg);color:var(--grade-reject-ink)}
+#page-root .v41-score-toolbar{justify-content:flex-start;gap:8px;align-items:center;min-width:0;margin-block:12px}
+#page-root .v41-score-toolbar :is(input,select){min-width:0;max-width:100%;min-height:36px;border-radius:var(--radius-sm,12px);background:var(--grade-paper)}
+#page-root .v41-score-toolbar input{flex:1 1 150px;min-width:135px}
+#page-root .v41-score-toolbar select{flex:0 1 170px;min-width:110px}
+
+/* Real review/save dialogs become trailing-edge decision drawers. The existing
+ * form, focus trap, cancel/Escape, submit, proof viewer and server workflow stay put.
+ * No fake data or scripted state. Mobile uses a wider sheet. */
+dialog.grade-review-drawer[open],
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open]:not(.v45-wizard),
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard):not(.v45-appearance):not(.v43-export):not(.v44-picker){
+ position:fixed;inset:12px 12px 12px auto;margin:0;
+ width:min(495px,calc(100vw - 24px));max-width:min(495px,calc(100vw - 24px))!important;
+ height:calc(100dvh - 24px);max-height:calc(100dvh - 24px)!important;
+ padding:24px!important;border-radius:var(--radius-2xl,32px)!important;
+ background:color-mix(in srgb,var(--surface) 96%,transparent)!important;
+ color:var(--ink-1);border:1px solid var(--glass-border);box-shadow:var(--shadow-glass),0 15px 65px rgba(18,36,58,.13);
+ -webkit-backdrop-filter:blur(18px) saturate(125%);backdrop-filter:blur(18px) saturate(125%);
+ overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
+ transform-origin:100% 50%;animation:gradeDrawerIn 240ms var(--grade-motion) both;
+}
+dialog.grade-review-drawer[open]::backdrop,
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open]::backdrop,
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard)::backdrop{
+ background:rgba(15,31,48,.27);backdrop-filter:none;-webkit-backdrop-filter:none;
+ animation:gradeScrim 160ms ease-out both;
+}
+dialog.grade-review-drawer[open] h2,
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open] h2,
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] h2{
+ margin:2px 0 20px;font-size:21px;font-weight:740;line-height:1.35;letter-spacing:-.026em;
+}
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open] form{
+ gap:17px!important;
+}
+dialog.grade-review-drawer[open] textarea,
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open] textarea{
+ min-height:130px;line-height:1.6;resize:vertical;border-radius:var(--radius-md,16px);
+ background:var(--grade-paper);color:var(--ink-1);
+}
+dialog.grade-review-drawer[open] form>div:last-child,
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open] form>div:last-child{
+ position:sticky;bottom:0;padding:12px 0 4px;z-index:1;background:var(--grade-paper);
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] .v41-compare{
+ background:var(--grade-value-bg);box-shadow:none;border:1px solid var(--grade-line);
+ border-radius:var(--radius-lg,22px);padding:15px 14px;gap:12px;
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] .v41-compare>div+div{
+ border-inline-start:1px solid var(--grade-line);padding-inline-start:13px;
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] .v41-compare strong{
+ font-size:28px;letter-spacing:-.04em;line-height:1.2;color:var(--ink-1)
+}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] .v41-compare>div+div strong{color:var(--grade-focus)}
+body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open] .v41-foot{
+ position:sticky;bottom:0;background:var(--grade-paper);padding:12px 0 4px;z-index:1;
+}
+@keyframes gradeDrawerIn{from{opacity:.6;transform:translateX(18px)}to{opacity:1;transform:translateX(0)}}
+@keyframes gradeScrim{from{opacity:0}to{opacity:1}}
+
+/* Charts: real existing data and animation controller; do not alter chart
+ * geometry or invent values. Demote decorative paint and preserve drilldown. */
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .v41-chart-panel{
+ background:var(--grade-paper);border:1px solid var(--grade-line);
+ border-radius:var(--radius-lg,22px);box-shadow:none;min-width:0;
+}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-wrap{gap:clamp(7px,1.3vw,14px)}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-bar{
+ border-radius:9px 9px 4px 4px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22);transition:filter 120ms ease;
+}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-col:hover{transform:none}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-count{color:var(--ink-1);font-variant-numeric:tabular-nums lining-nums}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-label{color:var(--ink-2);font-size:12px;white-space:normal}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .svg-dot{transition:none}
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .v43-jump .active,
+body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .v43-modebar .active{
+ background:var(--grade-value-bg);color:var(--grade-focus);border-radius:var(--radius-pill,9999px);
+}
+@supports(color:color-mix(in srgb,white,black)){
+ body:has(#nav-list .nav-btn.active[data-view="class-analysis"]) #page-root .hist-bar{filter:saturate(.76)}
+}
+@media(max-width:700px){
+ body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open],
+ body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard):not(.v45-appearance):not(.v43-export):not(.v44-picker){
+  inset:8px 8px 8px auto;max-width:calc(100vw - 16px)!important;width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)!important;
+  padding:18px!important;border-radius:var(--radius-xl,28px)!important;
+ }
+ #page-root .v41-correction-list .v41-ticket{padding:12px;gap:8px}
+ #page-root .v41-score-toolbar select{flex:1 1 125px}
+ #page-root .v41-score-toolbar input{flex:1 1 100%}
+ #page-root .v41-correction-list .v41-ticket-values{grid-template-columns:auto minmax(40px,auto);width:100%;gap:8px 12px}
+}
+@media(prefers-reduced-motion:reduce){
+ body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open],
+ body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard),
+ dialog.grade-review-drawer[open]::backdrop,
+body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open]::backdrop,
+ body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]::backdrop{animation:none!important;transform:none!important;transition:none!important}
+}
+:root.v49-motion-off body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open],
+:root.v49-motion-off body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard){animation:none!important;transform:none!important}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+ body:has(#nav-list .nav-btn.active[data-view="score-approvals"]) dialog.v42-glass-dialog[open],
+ body:has(#nav-list .nav-btn.active[data-view="scores"]) dialog.v41-correction[open]:not(.v45-wizard){backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--grade-paper)!important;border-color:var(--border-strong)}
+}
+
+
+/* Decision context appears only after the original actual ticket action.
+ * The proof button remains on the underlying authorized ticket. */
+dialog.grade-review-drawer[open]{
+ display:flex;flex-direction:column;
+}
+dialog.grade-review-drawer .grade-review-context{
+ display:grid;gap:10px;padding:16px;
+ margin:0 0 20px;
+ border:1px solid var(--grade-line);
+ border-radius:var(--radius-lg,22px);
+ background:var(--grade-paper);
+ color:var(--ink-1);
+}
+.grade-review-caption{
+ margin:0;font-size:12px;color:var(--grade-pending-ink);
+ background:var(--grade-pending-bg);border-radius:var(--radius-pill,9999px);
+ padding:4px 9px;width:fit-content;letter-spacing:.025em;font-weight:700;
+}
+.grade-review-name{margin:0;color:var(--ink-1);font-size:16px;letter-spacing:-.02em;line-height:1.4}
+.grade-review-meta{font-size:12px;line-height:1.5;color:var(--ink-2);margin:0;overflow-wrap:anywhere}
+.grade-review-compare{
+ display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:11px;
+ padding:14px;border-radius:var(--radius-md,16px);background:var(--grade-value-bg);color:var(--ink-1);
+}
+.grade-review-compare small{display:block;font-size:11px;color:var(--ink-2);line-height:1.4;margin-bottom:3px}
+.grade-review-compare strong{font-size:24px;font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.025em}
+.grade-review-compare>div:last-child strong{color:var(--grade-focus)}
+.grade-review-arrow{font-size:18px;color:var(--ink-2)}
+.grade-review-meta-list{display:grid;grid-template-columns:74px minmax(0,1fr);align-items:baseline;gap:7px 8px;font-size:12px;margin:0;color:var(--ink-2)}
+.grade-review-meta-list dt{font-weight:680}
+.grade-review-meta-list dd{margin:0;color:var(--ink-1);overflow-wrap:anywhere}
+dialog.grade-review-drawer form{display:flex!important;flex-direction:column;flex:1 0 auto;gap:17px!important;min-height:200px}
+dialog.grade-review-drawer form>div:last-child{margin-top:auto}

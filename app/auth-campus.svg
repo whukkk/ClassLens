@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 460" role="img" aria-label="水晶书、铅笔、透明棱镜与知识轨迹组成的原创教育玻璃插画">
+ <defs>
+  <linearGradient id="ice" x1=".1" y1="0" x2=".93" y2="1"><stop stop-color="#f5ffff" stop-opacity=".98"/><stop offset=".43" stop-color="#d7f3f8" stop-opacity=".8"/><stop offset=".76" stop-color="#91c1d6" stop-opacity=".75"/><stop offset="1" stop-color="#658cae" stop-opacity=".85"/></linearGradient>
+  <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#faffff"/><stop offset=".48" stop-color="#9bdbe2"/><stop offset="1" stop-color="#6b8cb8"/></linearGradient>
+  <linearGradient id="pageL" x1="0" y1=".12" x2="1" y2=".8"><stop stop-color="#ffffff" stop-opacity=".99"/><stop offset=".58" stop-color="#eaf6fb" stop-opacity=".95"/><stop offset=".88" stop-color="#b7dce7" stop-opacity=".96"/><stop offset="1" stop-color="#92bacb"/></linearGradient>
+  <linearGradient id="pageR" x1=".03" y1=".15" x2=".9" y2=".95"><stop stop-color="#fff"/><stop offset=".53" stop-color="#f2f9fc"/><stop offset=".85" stop-color="#cae3f0"/><stop offset="1" stop-color="#a5c8e0"/></linearGradient>
+  <linearGradient id="cover" x1=".12" y1="0" x2=".9" y2="1"><stop stop-color="#bce6e8" stop-opacity=".85"/><stop offset=".38" stop-color="#86b7d7" stop-opacity=".89"/><stop offset="1" stop-color="#6986b7" stop-opacity=".93"/></linearGradient>
+  <linearGradient id="prism" x1=".04" y1="0" x2=".9" y2=".86"><stop stop-color="#fafbff" stop-opacity=".92"/><stop offset=".45" stop-color="#e0d9ff" stop-opacity=".53"/><stop offset="1" stop-color="#a9a6d9" stop-opacity=".85"/></linearGradient>
+  <linearGradient id="pencil" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#95cbd4"/><stop offset=".32" stop-color="#d9f2f2" stop-opacity=".98"/><stop offset=".57" stop-color="#faffff"/><stop offset=".86" stop-color="#9fc9dc"/><stop offset="1" stop-color="#668eb3"/></linearGradient>
+  <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff2bd"/><stop offset=".58" stop-color="#ebcb8a"/><stop offset="1" stop-color="#af8c64"/></linearGradient>
+  <radialGradient id="glow" cx=".5" cy=".53" r=".52"><stop stop-color="#d7fffb" stop-opacity=".85"/><stop offset=".68" stop-color="#e4f7ff" stop-opacity=".32"/><stop offset="1" stop-color="#f1f6fd" stop-opacity="0"/></radialGradient>
+  <radialGradient id="shade"><stop stop-color="#40678c" stop-opacity=".31"/><stop offset="1" stop-color="#436f97" stop-opacity="0"/></radialGradient>
+  <radialGradient id="disc"><stop stop-color="#d3f4f3" stop-opacity=".52"/><stop offset=".75" stop-color="#b4dbe7" stop-opacity=".31"/><stop offset="1" stop-color="#e6f8fc" stop-opacity=".14"/></radialGradient>
+  <linearGradient id="lightrail"><stop stop-color="#e9ffff" stop-opacity="0"/><stop offset=".46" stop-color="#f8ffff" stop-opacity=".92"/><stop offset="1" stop-color="#b2d9ed" stop-opacity="0"/></linearGradient>
+  <filter id="drop" x="-20%" y="-25%" width="140%" height="165%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#4c789c" flood-opacity=".21"/></filter>
+  <filter id="sdrop" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#557ea5" flood-opacity=".2"/></filter>
+ </defs>
+ <ellipse cx="286" cy="235" rx="258" ry="205" fill="url(#glow)"/>
+ <g fill="none" stroke-linecap="round">
+  <path d="M59 274C88 130 251 62 413 105C516 132 555 221 513 275C476 323 364 349 249 344C140 339 37 321 59 274Z" stroke="#b4e0ea" opacity=".65" stroke-width="1.2"/>
+  <path d="M84 112C171 42 337 70 446 168C552 264 469 367 335 386C195 406 72 331 68 245" stroke="url(#lightrail)" stroke-width="2.4"/>
+  <path d="M99 333C204 371 353 362 456 312" stroke="#d9f9ff" opacity=".64" stroke-width="3"/>
+  <path d="M152 96L211 53 263 119 152 96M390 97l43-28 36 44" stroke="#95c3dc" stroke-dasharray="3 7" opacity=".8" stroke-width="1.1"/>
+ </g>
+ <g opacity=".88" fill="#eafcff" stroke="#9ccfdf" stroke-width="1.7"><circle cx="152" cy="96" r="4.2"/><circle cx="211" cy="53" r="4.2"/><circle cx="263" cy="119" r="3.2"/><circle cx="433" cy="69" r="4"/><circle cx="469" cy="113" r="3.5"/><circle cx="82" cy="247" r="3.5"/><circle cx="508" cy="274" r="4"/></g>
+ <ellipse cx="289" cy="384" rx="223" ry="45" fill="url(#shade)" opacity=".76"/>
+ <ellipse cx="291" cy="360" rx="207" ry="40" fill="url(#disc)" stroke="#e7f6fc" stroke-opacity=".82" stroke-width="2"/>
+ <ellipse cx="291" cy="355" rx="181" ry="30" fill="none" stroke="#d0eaf2" stroke-width="1.4" stroke-dasharray="82 12 25 155"/>
+ <g transform="translate(77 195) rotate(-12)" filter="url(#sdrop)">
+  <rect width="68" height="20" rx="7" fill="url(#prism)" stroke="#ecf2ff" stroke-width="1.3"/>
+  <path d="M6 5h55M13 5v7m9-7v4m9-4v7m9-7v4m9-4v7" stroke="#85a8c9" stroke-width="1.15" stroke-linecap="round" opacity=".8"/>
+ </g>
+ <!-- a softly refracted cube; three faces, visible edge highlights -->
+ <g transform="translate(441 102)" filter="url(#sdrop)">
+  <path d="M0 17L39 0 72 22 33 40Z" fill="url(#prism)" stroke="#f4f5ff" stroke-width="1.4"/>
+  <path d="M0 17L33 40v44L0 60Z" fill="#bad8ed" fill-opacity=".58" stroke="#e3f2fa" stroke-width="1.3"/>
+  <path d="M33 40L72 22v44L33 84Z" fill="#b2addf" fill-opacity=".64" stroke="#e3e7fa" stroke-width="1.3"/>
+  <path d="M6 22v32m34-8 25-14M11 17l28-12 24 16" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" opacity=".85"/>
+  <path d="M19 28l14-6 20 11" fill="none" stroke="#fbffd9" opacity=".75" stroke-width="1.3"/>
+ </g>
+ <!-- knowledge constellation: sparse geometry and translucent orbit -->
+ <g transform="translate(89 56) rotate(-16)" opacity=".9">
+  <path d="M0 39L25 0l29 39Z" fill="url(#ice)" fill-opacity=".4" stroke="#ddf6ff" stroke-width="1.8"/>
+  <path d="M9 34L26 9l18 25" fill="none" stroke="#84b1c8" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="26" cy="9" r="2.8" fill="#f8ffff"/>
+ </g>
+ <!-- Covers and complete page stack on a shallow isometric plane -->
+ <g filter="url(#drop)">
+  <path d="M94 227Q176 207 290 281Q365 215 475 218L501 342Q383 327 291 395Q199 342 79 352Z" fill="#6f92bc" fill-opacity=".44" stroke="#91b4d4" stroke-width="2"/>
+  <path d="M95 217Q177 196 290 269Q365 203 474 208L500 330Q383 319 291 386Q192 333 78 341Z" fill="url(#cover)" stroke="#dbf2fa" stroke-width="2.4"/>
+  <path d="M100 220Q179 207 289 277Q374 215 470 216L492 324Q380 319 290 376Q191 328 87 334Z" fill="#d9eff5" fill-opacity=".94" stroke="#acd5e6" stroke-width="1.5"/>
+  <path d="M111 230Q193 218 290 285Q382 224 474 228M103 241Q184 228 289 296Q386 235 478 239M98 251Q178 239 289 307Q385 246 481 250" fill="none" stroke="#91bbd3" opacity=".44" stroke-width="1.2"/>
+  <!-- left page rises as the spine bends inwards -->
+  <path d="M112 183Q195 158 291 245L290 366Q204 300 94 314Z" fill="url(#pageL)" stroke="#f3ffff" stroke-width="2.1"/>
+  <path d="M291 245Q365 166 454 178L484 310Q382 298 290 366Z" fill="url(#pageR)" stroke="#fff" stroke-width="2.1"/>
+  <path d="M291 245Q289 305 290 366" fill="none" stroke="#88afc4" stroke-width="2.8" stroke-linecap="round" opacity=".8"/>
+  <path d="M112 183Q195 158 291 245Q365 166 454 178" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".93"/>
+  <path d="M103 305Q206 294 289 360Q381 293 476 303" fill="none" stroke="#e3fbff" opacity=".95" stroke-width="3" stroke-linecap="round"/>
+  <g fill="none" stroke-linecap="round">
+   <path d="M135 218Q190 209 248 251M131 232Q187 224 254 269M128 247Q187 239 247 282M125 263Q175 255 234 295" stroke="#96b6cb" stroke-width="2.4" opacity=".8"/>
+   <path d="M330 245Q380 202 432 211M325 262Q381 220 438 227M322 279Q382 239 443 243" stroke="#8cb4cc" stroke-width="2.4" opacity=".79"/>
+   <path d="M331 303l24-14 19 5 29-22 25 2" stroke="#72b6b5" stroke-width="2.6"/>
+   <g fill="#c1e4e0" stroke="#77b2ac" stroke-width="1.5"><circle cx="355" cy="289" r="3"/><circle cx="374" cy="294" r="3"/><circle cx="403" cy="272" r="3"/></g>
+  </g>
+  <!-- blue glass tab, aligned with an actual page edge -->
+  <path d="M436 190l13-1 14 75-10-6-9 9Z" fill="#83bacc" fill-opacity=".92" stroke="#e6ffff" stroke-width="1.3"/>
+ </g>
+ <!-- translucent pencil floats at a diagonal above the book rather than obscuring it -->
+ <g transform="translate(363 75) rotate(23)" filter="url(#sdrop)">
+  <rect x="0" y="0" width="24" height="153" rx="8" fill="url(#pencil)" stroke="#efffff" stroke-width="1.7"/>
+  <path d="M2 17h20v12H2z" fill="#9fb2c6" fill-opacity=".87"/>
+  <rect x="2" y="0" width="20" height="18" rx="7" fill="#e0dbed" fill-opacity=".97"/>
+  <path d="M4 34v105" stroke="#f5ffff" stroke-width="3" stroke-linecap="round" opacity=".95"/>
+  <path d="M20 37v106" stroke="#7c9fbb" stroke-width="1.2" opacity=".8"/>
+  <path d="M0 149h24l-12 29z" fill="url(#gold)" stroke="#fff4d5" stroke-width="1"/>
+  <path d="M8 169l4 9 4-9Z" fill="#445d80"/>
+ </g>
+ <g transform="translate(72 312)" filter="url(#sdrop)"><circle r="22" fill="url(#ice)" stroke="#efffff" stroke-width="1.6"/><path d="M-12 0h24M0-12v24" stroke="#76a5b9" stroke-width="2.5" stroke-linecap="round"/></g>
+ <g stroke="#d9fbff" fill="none" stroke-width="1.5" opacity=".9"><path d="M506 214v12m-6-6h12M52 143v10m-5-5h10M318 61v14m-7-7h14" stroke-linecap="round"/><circle cx="481" cy="348" r="5"/><circle cx="184" cy="99" r="3"/></g>
+</svg>
