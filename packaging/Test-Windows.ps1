@@ -1,16 +1,19 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$ZipPath,[string]$EvidenceDir)
-if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.6-Windows-x64.zip'}
+if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.7-Windows-x64.zip'}
 if(!$EvidenceDir){$EvidenceDir=Join-Path $PSScriptRoot 'evidence'}
 $ErrorActionPreference='Stop'
 $extract=Join-Path $env:TEMP ('ClassLens V5 Fresh '+[guid]::NewGuid().ToString('N'))
+& (Join-Path $PSScriptRoot 'Test-Layout.ps1') -ZipPath $ZipPath
 Expand-Archive -LiteralPath $ZipPath -DestinationPath $extract
-& (Join-Path $extract 'packaging\Verify-Package.ps1') -PackageRoot $extract
+$payload=Join-Path $extract '班镜运行文件'
+if(@(Get-ChildItem -LiteralPath $extract -Force).Count -ne 2 -or !(Test-Path -LiteralPath $payload -PathType Container)){throw 'Unexpected extracted layout'}
+& (Join-Path $PSScriptRoot 'Verify-Package.ps1') -PackageRoot $payload
 $report=Join-Path $extract 'smoke-report.json'
 $previous=$env:CLASSLENS_SMOKE_REPORT
 $env:CLASSLENS_SMOKE_REPORT=$report
 try{
- $app=Start-Process -FilePath (Join-Path $extract 'ClassLens.exe') -ArgumentList '--classlens-smoke' -WindowStyle Hidden -PassThru
+ $app=Start-Process -FilePath (Join-Path $payload 'ClassLens.exe') -ArgumentList '--classlens-smoke' -WindowStyle Hidden -PassThru
  $end=(Get-Date).AddSeconds(90)
  while(!$app.HasExited -and (Get-Date) -lt $end){Start-Sleep -Milliseconds 500;$app.Refresh()}
  if(!$app.HasExited){Stop-Process -Id $app.Id -Force;throw 'Smoke startup timeout'}
@@ -24,7 +27,7 @@ try{
  $aclRules=@($acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]))
  if(!$acl.AreAccessRulesProtected -or @($aclRules|Where-Object {$_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin $allowed}).Count){throw 'Data root ACL is not private'}
  $r|Add-Member -NotePropertyName dataRootProtectedDacl -NotePropertyValue $true
- $r|Add-Member -NotePropertyName launcherSignatureStatus -NotePropertyValue ([string](Get-AuthenticodeSignature -LiteralPath (Join-Path $extract 'ClassLens.exe')).Status)
+ $r|Add-Member -NotePropertyName launcherSignatureStatus -NotePropertyValue ([string](Get-AuthenticodeSignature -LiteralPath (Join-Path $payload 'ClassLens.exe')).Status)
  New-Item -ItemType Directory -Path $EvidenceDir -Force|Out-Null
  foreach($item in @(@{src='splash.png';dst='splash.png'},@{src='desktop.png';dst='first-run.png'})){
   $f=Join-Path $r.reportDir $item.src

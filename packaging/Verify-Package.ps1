@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$PackageRoot)
 if(!$PackageRoot){$PackageRoot=Split-Path -Parent $PSScriptRoot}
 $ErrorActionPreference='Stop'
@@ -38,7 +38,7 @@ foreach($line in Get-Content -LiteralPath $manifest -Encoding UTF8){
  $parent=[IO.Path]::GetDirectoryName($rel).Replace('\','/')
  while($parent){$dirs[$parent]=$true;$parent=[IO.Path]::GetDirectoryName($parent).Replace('\','/')}
 }
-$required=@('ClassLens.exe','安装班镜.exe','runtime/node.exe','server/server.cjs','server/schema.sql','server/auth.cjs','server/preferences.cjs','server/ai.cjs','server/ai-office.cjs','server/ai-tools.cjs','server/business.cjs','server/business-legacy.cjs','server/business-store.cjs','server/database.cjs','server/report-ooxml.cjs','public/index.html','public/business-ui.js','public/ai-ui.js','public/ai-ui.css','public/classlens-glass.js','public/classlens-glass.css','public/auth-ui.css','public/auth-campus.svg','public/grade-glass.css','public/legacy-content-cards.css','desktop/icon.ico','desktop/icon.png','licenses/Node-v22.22.0-LICENSE.txt','licenses/WebView2-SDK-LICENSE.txt','licenses/WebView2-SDK-NOTICE.txt','prerequisites/MicrosoftEdgeWebview2Setup.exe','packaging/Verify-Package.ps1','package-info.json','开始使用.txt')
+$required=@('ClassLens.exe','runtime/node.exe','server/server.cjs','server/schema.sql','server/auth.cjs','server/preferences.cjs','server/ai.cjs','server/ai-office.cjs','server/ai-tools.cjs','server/business.cjs','server/business-legacy.cjs','server/business-store.cjs','server/database.cjs','server/report-ooxml.cjs','public/index.html','public/business-ui.js','public/ai-ui.js','public/ai-ui.css','public/classlens-glass.js','public/classlens-glass.css','public/auth-ui.css','public/auth-campus.svg','public/grade-glass.css','public/legacy-content-cards.css','desktop/icon.ico','desktop/icon.png','licenses/Node-v22.22.0-LICENSE.txt','licenses/WebView2-SDK-LICENSE.txt','licenses/WebView2-SDK-NOTICE.txt','prerequisites/MicrosoftEdgeWebview2Setup.exe','packaging/Verify-Package.ps1','package-info.json','开始使用.txt')
 foreach($rel in $required){
  if(!$seen.ContainsKey($rel)){throw "Missing required manifest file: $rel"}
  if((Get-Item -LiteralPath (Join-Path $base $rel)).Length -eq 0){throw "Empty required package file: $rel"}

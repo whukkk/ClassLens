@@ -23,8 +23,8 @@ using Microsoft.Web.WebView2.Core;
 [assembly: AssemblyTitle("ClassLens")]
 [assembly: AssemblyProduct("班镜 ClassLens")]
 [assembly: AssemblyDescription("教师与班主任工作台")]
-[assembly: AssemblyVersion("0.0.6.0")]
-[assembly: AssemblyFileVersion("0.0.6.0")]
+[assembly: AssemblyVersion("0.0.7.0")]
+[assembly: AssemblyFileVersion("0.0.7.0")]
 
 static class Boot {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool SetDllDirectory(string path);
@@ -191,8 +191,8 @@ static class Boot {
             if(!Directory.Exists(baseDir))throw new DirectoryNotFoundException("找不到本机应用数据目录。");
             string root=windowQa?qaRoot:Path.Combine(baseDir,smoke?"ClassLensV5Smoke-"+Guid.NewGuid().ToString("N"):"ClassLensV5");
             EnsurePrivateRoot(root);
-            foreach(var rel in new[]{"classlens.sqlite3","classlens.sqlite3-wal","classlens.sqlite3-shm","ai.sqlite3","ai.sqlite3-wal","ai.sqlite3-shm","events.sqlite3","events.sqlite3-wal","events.sqlite3-shm","server.lock","server-guard.sqlite3","server-guard.sqlite3-journal","server-guard.sqlite3-wal","server-guard.sqlite3-shm",".classlens-managed","model-master-key.dpapi","model-master-key","launch","WebView2","desktop-0.0.4","desktop-0.0.5","desktop-0.0.6","personal-offline"})CheckedPath(Path.Combine(root,rel));
-            string release=Path.Combine(root,"desktop-0.0.6");
+            foreach(var rel in new[]{"classlens.sqlite3","classlens.sqlite3-wal","classlens.sqlite3-shm","ai.sqlite3","ai.sqlite3-wal","ai.sqlite3-shm","events.sqlite3","events.sqlite3-wal","events.sqlite3-shm","server.lock","server-guard.sqlite3","server-guard.sqlite3-journal","server-guard.sqlite3-wal","server-guard.sqlite3-shm",".classlens-managed","model-master-key.dpapi","model-master-key","launch","WebView2","desktop-0.0.4","desktop-0.0.5","desktop-0.0.6","desktop-0.0.7","personal-offline"})CheckedPath(Path.Combine(root,rel));
+            string release=Path.Combine(root,"desktop-0.0.7");
             string bin=Path.Combine(release,"runtime"),assets=Path.Combine(release,"assets"),licenses=Path.Combine(release,"licenses");
             string core=Path.Combine(bin,"Microsoft.Web.WebView2.Core.dll");
             Extract("sdk.core",core);Extract("sdk.loader",Path.Combine(bin,"WebView2Loader.dll"));

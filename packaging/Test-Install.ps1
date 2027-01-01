@@ -1,14 +1,17 @@
 [CmdletBinding()]
 param([string]$ZipPath,[string]$EvidenceDir)
 $ErrorActionPreference='Stop'
-if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.6-Windows-x64.zip'}
+if(!$ZipPath){$ZipPath=Join-Path $PSScriptRoot 'dist\ClassLens-v0.0.7-Windows-x64.zip'}
 if(!$EvidenceDir){$EvidenceDir=Join-Path $PSScriptRoot 'evidence'}
 $zipHash=(Get-FileHash -LiteralPath $ZipPath).Hash
 $extract=Join-Path $env:TEMP ('ClassLensInstallSource-'+[guid]::NewGuid().ToString('N'))
 $qa=Join-Path $env:TEMP ('ClassLensInstallQA-'+[guid]::NewGuid().ToString('N'))
 $windowQa=Join-Path $env:TEMP ('ClassLensV5WindowQA-'+[guid]::NewGuid().ToString('N'))
+& (Join-Path $PSScriptRoot 'Test-Layout.ps1') -ZipPath $ZipPath
 Expand-Archive -LiteralPath $ZipPath -DestinationPath $extract
-& (Join-Path $extract 'packaging\Verify-Package.ps1') -PackageRoot $extract
+$payload=Join-Path $extract '班镜运行文件'
+if(@(Get-ChildItem -LiteralPath $extract -Force).Count -ne 2 -or !(Test-Path -LiteralPath $payload -PathType Container)){throw 'Unexpected extracted layout'}
+& (Join-Path $PSScriptRoot 'Verify-Package.ps1') -PackageRoot $payload
 $installer=Join-Path $extract '安装班镜.exe'
 $app=Start-Process -FilePath $installer -ArgumentList @('--classlens-install-qa',('"'+$qa+'"')) -WindowStyle Hidden -PassThru
 if(!$app.WaitForExit(60000)){Stop-Process -Id $app.Id -Force;throw 'Isolated install timed out'}

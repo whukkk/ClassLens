@@ -18,11 +18,11 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("ClassLens Setup")]
 [assembly: AssemblyProduct("班镜 ClassLens")]
 [assembly: AssemblyDescription("班镜安装程序")]
-[assembly: AssemblyVersion("0.0.6.0")]
-[assembly: AssemblyFileVersion("0.0.6.0")]
+[assembly: AssemblyVersion("0.0.7.0")]
+[assembly: AssemblyFileVersion("0.0.7.0")]
 
 static class Installer {
-    public const string Version="0.0.6";
+    public const string Version="0.0.7";
     const string Manifest="SHA256SUMS.txt";
     public sealed class Result {
         public string target;
@@ -64,6 +64,11 @@ static class Installer {
     static Dictionary<string,string> Verify(string root,Action<int,int> progress=null){
         root=LocalPath(root);string manifest=Below(root,Manifest);
         if(!File.Exists(manifest))throw new IOException("请完整解压 ZIP 文件后再运行安装班镜.exe，不要在压缩文件中直接打开。");
+        using(var expected=Assembly.GetExecutingAssembly().GetManifestResourceStream("ClassLens.PayloadManifest"))
+        using(var hash=SHA256.Create()){
+            if(expected==null||!String.Equals(BitConverter.ToString(hash.ComputeHash(expected)).Replace("-",""),Sha(manifest),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("安装器与“班镜运行文件”不匹配，请重新完整解压同一个 ZIP。");
+        }
         var entries=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(string line in File.ReadAllLines(manifest,Encoding.UTF8)){
             var match=Regex.Match(line,@"^([0-9a-fA-F]{64})  (.+)$");
@@ -72,7 +77,7 @@ static class Installer {
             if(rel.Equals(Manifest,StringComparison.OrdinalIgnoreCase)||entries.ContainsKey(rel))throw new IOException("安装包校验清单包含重复文件。");
             entries.Add(rel,match.Groups[1].Value.ToLowerInvariant());
         }
-        foreach(string required in new[]{"ClassLens.exe","安装班镜.exe","runtime/node.exe","server/server.cjs","server/schema.sql","server/auth.cjs","server/preferences.cjs","server/ai.cjs","server/ai-office.cjs","server/ai-tools.cjs","server/business.cjs","server/business-legacy.cjs","server/business-store.cjs","server/database.cjs","server/report-ooxml.cjs","public/index.html","public/business-ui.js","public/ai-ui.js","public/ai-ui.css","public/classlens-glass.js","public/classlens-glass.css","public/auth-ui.css","public/auth-campus.svg","public/grade-glass.css","public/legacy-content-cards.css","desktop/icon.ico","desktop/icon.png","licenses/Node-v22.22.0-LICENSE.txt","licenses/WebView2-SDK-LICENSE.txt","licenses/WebView2-SDK-NOTICE.txt","prerequisites/MicrosoftEdgeWebview2Setup.exe","packaging/Verify-Package.ps1","package-info.json","开始使用.txt"})
+        foreach(string required in new[]{"ClassLens.exe","runtime/node.exe","server/server.cjs","server/schema.sql","server/auth.cjs","server/preferences.cjs","server/ai.cjs","server/ai-office.cjs","server/ai-tools.cjs","server/business.cjs","server/business-legacy.cjs","server/business-store.cjs","server/database.cjs","server/report-ooxml.cjs","public/index.html","public/business-ui.js","public/ai-ui.js","public/ai-ui.css","public/classlens-glass.js","public/classlens-glass.css","public/auth-ui.css","public/auth-campus.svg","public/grade-glass.css","public/legacy-content-cards.css","desktop/icon.ico","desktop/icon.png","licenses/Node-v22.22.0-LICENSE.txt","licenses/WebView2-SDK-LICENSE.txt","licenses/WebView2-SDK-NOTICE.txt","prerequisites/MicrosoftEdgeWebview2Setup.exe","packaging/Verify-Package.ps1","package-info.json","开始使用.txt"})
             {
                 if(!entries.ContainsKey(required))throw new IOException("安装包缺少必要文件，请重新下载并完整解压。");
                 string requiredFile=Below(root,required);
@@ -246,7 +251,7 @@ static class Installer {
     }
     [STAThread] public static int Main(string[] args){
         string source;
-        try{source=LocalPath(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location));}
+        try{source=LocalPath(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),"班镜运行文件"));}
         catch{MessageBox.Show("请将班镜完整解压到本机文件夹后再安装。","安装班镜",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}
         if(args.Length>0){
             try{
@@ -256,6 +261,10 @@ static class Installer {
                 File.WriteAllText(Below(qa,"install-result.json"),new JavaScriptSerializer().Serialize(result),new UTF8Encoding(false));
                 return result.shortcuts.Length==2&&result.warnings.Length==0?0:2;
             }catch{return 1;}
+        }
+        if(!File.Exists(Path.Combine(source,Manifest))){
+            MessageBox.Show("缺少配套的“班镜运行文件”文件夹。请右键点击下载的 ZIP，选择“全部解压缩”，再双击同一目录下的“安装班镜.exe”。","请完整解压班镜安装包",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+            return 1;
         }
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         using(var form=new SetupForm(source)){Application.Run(form);}
@@ -277,7 +286,7 @@ sealed class SetupForm:Form {
         FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;MinimizeBox=false;ClientSize=new Size(550,325);
         Font=new Font("Microsoft YaHei UI",10);BackColor=Color.FromArgb(239,246,250);ForeColor=Color.FromArgb(28,65,86);
         try{Icon=new Icon(Path.Combine(source,"desktop","icon.ico"));}catch{}
-        var heading=new Label(){Text="安装班镜 ClassLens 0.0.6",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
+        var heading=new Label(){Text="安装班镜 ClassLens 0.0.7",Font=new Font(Font.FontFamily,18,FontStyle.Bold),AutoSize=true,Location=new Point(24,24)};
         var details=new Label(){Text="安装程序会校验并复制完整软件，在桌面和开始菜单创建快捷方式。\n无需管理员权限、Node.js 或其他开发工具。\n已有教学数据和旧版本文件不会被覆盖。",AutoSize=false,Location=new Point(26,75),Size=new Size(500,78)};
         var path=new Label(){Text="安装位置："+Installer.DefaultFolder(),AutoSize=false,Location=new Point(26,151),Size=new Size(500,52),ForeColor=Color.FromArgb(67,94,108)};
         message=new Label(){Text="准备就绪，点击安装。",AutoSize=false,Location=new Point(26,207),Size=new Size(500,45)};

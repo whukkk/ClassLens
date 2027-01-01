@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([string]$NodeExe=(Join-Path $env:ProgramFiles 'nodejs\node.exe'),[string]$SdkDir,[string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -44,11 +44,10 @@ if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Micr
 $buildArgs=@{OutputPath=(Join-Path $stage 'ClassLens.exe')}
 if($SdkDir){$buildArgs.SdkDir=$SdkDir}
 & (Join-Path $root 'desktop\build.ps1') @buildArgs
-& (Join-Path $root 'desktop\build-installer.ps1') -OutputPath (Join-Path $stage '安装班镜.exe')
 Copy-Tree 'server' @('.cjs','.mjs','.js','.sql')
 Copy-Tree 'public' @('.html','.js','.css','.svg','.png','.jpg','.jpeg','.gif','.webp','.ico','.woff','.woff2','.ttf')
 Copy-Tree 'desktop' @('.ico','.png')
-foreach($name in @('server\server.cjs','server\schema.sql','server\auth.cjs','server\preferences.cjs','server\ai.cjs','server\ai-office.cjs','server\ai-tools.cjs','server\business.cjs','server\business-legacy.cjs','server\business-store.cjs','server\database.cjs','server\report-ooxml.cjs','public\index.html','public\business-ui.js','public\ai-ui.js','public\ai-ui.css','public\auth-ui.css','public\auth-campus.svg','public\classlens-glass.css','public\classlens-glass.js','public\grade-glass.css','public\legacy-content-cards.css','ClassLens.exe','安装班镜.exe')){ $required=Join-Path $stage $name;if(!(Test-Path -LiteralPath $required -PathType Leaf) -or (Get-Item -LiteralPath $required).Length -eq 0){throw "Missing or empty required file: $name"}}
+foreach($name in @('server\server.cjs','server\schema.sql','server\auth.cjs','server\preferences.cjs','server\ai.cjs','server\ai-office.cjs','server\ai-tools.cjs','server\business.cjs','server\business-legacy.cjs','server\business-store.cjs','server\database.cjs','server\report-ooxml.cjs','public\index.html','public\business-ui.js','public\ai-ui.js','public\ai-ui.css','public\auth-ui.css','public\auth-campus.svg','public\classlens-glass.css','public\classlens-glass.js','public\grade-glass.css','public\legacy-content-cards.css','ClassLens.exe')){ $required=Join-Path $stage $name;if(!(Test-Path -LiteralPath $required -PathType Leaf) -or (Get-Item -LiteralPath $required).Length -eq 0){throw "Missing or empty required file: $name"}}
 foreach($js in Get-ChildItem -LiteralPath (Join-Path $stage 'server') -File -Recurse|Where-Object {$_.Extension -in '.cjs','.mjs','.js'}){
  & $NodeExe --check $js.FullName
  if($LASTEXITCODE){throw "JavaScript syntax check failed: $($js.Name)"}
@@ -65,7 +64,7 @@ foreach($name in @('用户手册.md','部署与维护说明.md','模型接入与
  $src=Join-Path $root "docs\$name"
  if(Test-Path -LiteralPath $src -PathType Leaf){New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force|Out-Null; Copy-Item -LiteralPath $src -Destination (Join-Path $stage 'docs')}
 }
-@{product='ClassLens';version='0.0.6';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
+@{product='ClassLens';version='0.0.7';architecture='Windows x64';runtime='Node.js v22.22.0';entry='ClassLens.exe';installer='安装班镜.exe';payloadDirectory='班镜运行文件';distribution='per-user installer and portable';builtUtc=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $stage 'package-info.json') -Encoding UTF8
 $manifest=Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|ForEach-Object{
  $rel=$_.FullName.Substring($stage.Length+1).Replace('\','/')
  "$( (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $rel"
@@ -73,11 +72,11 @@ $manifest=Get-ChildItem -LiteralPath $stage -Recurse -File|Sort-Object FullName|
 $manifest|Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS.txt') -Encoding UTF8
 & (Join-Path $PSScriptRoot 'Verify-Package.ps1') -PackageRoot $stage
 $portable=Join-Path $dist 'portable'
-$zipPath=Join-Path $dist 'ClassLens-v0.0.6-Windows-x64.zip'
+$zipPath=Join-Path $dist 'ClassLens-v0.0.7-Windows-x64.zip'
 $tag=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipTmp=Join-Path $dist ('ClassLens-'+$tag+'.zip.tmp')
-[IO.Compression.ZipFile]::CreateFromDirectory($stage,$zipTmp,[IO.Compression.CompressionLevel]::Optimal,$false)
+& (Join-Path $PSScriptRoot 'New-Archive.ps1') -PackageRoot $stage -ZipPath $zipTmp
 if(Test-Path -LiteralPath $portable){
  $resolved=(Resolve-Path -LiteralPath $portable).Path
  if($resolved -ne [IO.Path]::GetFullPath($portable) -or !(Test-Path -LiteralPath (Join-Path $portable 'package-info.json'))){throw 'Existing portable folder not recognized; preserving it'}
